@@ -1,0 +1,120 @@
+{
+ "archive_version": 1,
+ "archived_at": 1796258606,
+ "challenge_id": "eb4ca3be53f84367a111716aa3c49ca2",
+ "expires_at": 1796258849,
+ "hotkeys": [
+  {
+   "candidate_seq": 1002,
+   "hotkey": "5CUPrcNh9D1HPv5QwrAZECQmV7NXoFnGccSzWFXVjX1BqPHA",
+   "note": "verified: ",
+   "submission_bytes": 19933,
+   "submission_file": "submission.patch",
+   "submission_max_bytes": 1048576,
+   "submission_sha256": "9f206a81ecf7417c69839f60c91ef6c865177c740ca352454739c057425f28f8",
+   "submission_upload_id": "otc3BbBqY7cMR5-tDBMwJQipIp33C5da",
+   "trajectory_bytes": 2892494,
+   "trajectory_file": "trajectory.json",
+   "trajectory_max_bytes": 134217728,
+   "trajectory_sha256": "5c181c3d7271b305a636ee7d096e919aaf982ea3f92729f31d44a6b6bbf1183a",
+   "trajectory_upload_id": "FZMcHpNaHt9lrdtJBn_k5wBZyZXsQFy6",
+   "uid": 79,
+   "uploaded": true
+  }
+ ],
+ "identity": {
+  "authoring_version": "bulk-author-v2",
+  "execution_profile_id": "repo-polyglot-v1",
+  "instruction": "Add a new feature to this repository: Persistent, resumable AJAX message streams.\n\nAdd an opt-in versioned response-header protocol for ordered notifications, with bounded gap buffering, strict checkpoint validation, persistent replay suppression, and deterministic recovery from delivery and storage failures.\n\nPublic interface: Browser globals horizon.messageStreamCodec and horizon.messageStreams; response header X-Horizon-Message-Stream; synchronous client API create(options), ingest(headerText), retry(), and snapshot(); browser adapter horizon.messageStreams.handleResponse(jqXHR). Preserve valid legacy X-Horizon-Messages handling when the new header is absent. Authoritative documentation: doc/source/topics/message-streams.md.\n\nThe design and exact behavior are documented in doc/source/topics/message-streams.md (already in the repository). Implement the feature so that it follows this description, the documentation and the public interface exactly; tests will exercise the public interface described there. Keep the rest of the project's behavior unchanged. Python 3.12 (image interpreter), offline. Run project code with PYTHONPATH=/work:/work/src; no packages can be installed.",
+  "patch_format": "unified_diff_v1",
+  "primary_language": "python",
+  "schema_version": 1,
+  "task_kind": "feature",
+  "task_type": "repository_patch_v1",
+  "verifier_policy": "command-gold-digest-v1",
+  "verifier_sha256": "ff09954083b04510e8d88eeae83df36aeae76e68434c6307fa67b37f20d687d6",
+  "working_directory": ".",
+  "workspace_sha256": "1915433b795dc6b1ac43ef567a989dba70d18130f9f2783afc179d37d1a10c22"
+ },
+ "pool": [
+  {
+   "bytes": 19933,
+   "note": "verified: ",
+   "rank": 3,
+   "seq": 1002,
+   "sha256": "9f206a81ecf7417c69839f60c91ef6c865177c740ca352454739c057425f28f8",
+   "status": "verified"
+  },
+  {
+   "bytes": 19883,
+   "note": "verified: ",
+   "rank": 3,
+   "seq": 1001,
+   "sha256": "25c7fe62d6c5996ec6674dbee4106a576c628a515d0ae378b0b4e244f734b76d",
+   "status": "verified"
+  },
+  {
+   "bytes": 19627,
+   "note": "verified: ",
+   "rank": 3,
+   "seq": 1000,
+   "sha256": "44111edc2a37332bb6f016fa024870a9d650a2d8444dae81d6d6576eb7e3d022",
+   "status": "verified"
+  }
+ ],
+ "solve": {
+  "cost_usd": 9.31937,
+  "errors": [],
+  "model_calls": 20,
+  "model_name": "claude-opus-5-5",
+  "model_provider": "claude-cli",
+  "pristine": {
+   "runs": 3,
+   "seconds": 4.172871824121103,
+   "skipped": 0,
+   "weak": 0
+  },
+  "review": {
+   "adjudication_capped": 0,
+   "adjudication_outcome": "",
+   "adjudications": 0,
+   "checks_superseded": 0,
+   "completion_tokens": 33602,
+   "cost_usd": 1.0760556000000001,
+   "docs_bytes": 30912,
+   "eligible": true,
+   "findings": 1,
+   "probe_cost_usd": 0.0,
+   "probe_failed": 0,
+   "probe_passed": 0,
+   "probe_runs": 0,
+   "probe_skipped": "",
+   "prompt_tokens": 53895,
+   "rejected_after_review": 0,
+   "rounds": 2,
+   "seconds": 307.3039424910676,
+   "selftest_refusals": 0,
+   "skipped": "",
+   "superseded_quote_in_finding": 0,
+   "untested": 19
+  },
+  "round_error": "",
+  "seconds": 949.3,
+  "stopped_because": "verified",
+  "timings": {
+   "baseline_s": 0.43,
+   "extraction_s": 0.43,
+   "verify_queue_wait_s": 0.0
+  },
+  "tool_calls": 23
+ },
+ "task_id": "bbd4ef2da940256017bb8861e74731f134284bfd785b32d3a68c2d444ad5583e",
+ "task_type": "repository_patch_v1",
+ "workspace": {
+  "compressed_size_bytes": 1509585,
+  "expanded_size_bytes": 17111040,
+  "file": "workspace.tar.zst",
+  "note": "archived",
+  "sha256": "1915433b795dc6b1ac43ef567a989dba70d18130f9f2783afc179d37d1a10c22"
+ }
+}

@@ -1,0 +1,556 @@
+diff --git a/taskflow/algorithm/resumable_pipeline.hpp b/taskflow/algorithm/resumable_pipeline.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..c247113cec6d5216a47a302cccecae64437ea395
+--- /dev/null
++++ b/taskflow/algorithm/resumable_pipeline.hpp
+@@ -0,0 +1,205 @@
++#pragma once
++
++#include "resumable_pipeline_plan.hpp"
++
++#include <algorithm>
++#include <exception>
++
++/**
++@file resumable_pipeline.hpp
++@brief resumable pipeline runtime
++*/
++
++namespace tf {
++
++class ResumablePipeline {
++
++  public:
++
++  using pipe_t     = Pipe<std::function<void(Pipeflow&)>>;
++  using pipeline_t = ScalablePipeline<typename std::vector<pipe_t>::iterator>;
++
++  ResumablePipeline(size_t lines, ResumablePlan plan,
++                    std::vector<std::string> inputs,
++                    size_t window = std::numeric_limits<size_t>::max()) :
++    _plan   {std::move(plan)},
++    _inputs {std::move(inputs)},
++    _window {window} {
++
++    if(lines == 0 || lines > static_cast<size_t>(std::numeric_limits<int>::max())) {
++      throw std::invalid_argument("resumable: invalid line count");
++    }
++
++    reset();
++
++    _pipes.reserve(_plan.num_selected() + 1);
++
++    _pipes.emplace_back(PipeType::SERIAL, std::function<void(Pipeflow&)>(
++      [this](Pipeflow& pf) {
++        size_t t = pf.token();
++        if(t >= _snapshot.end - _snapshot.begin) {
++          pf.stop();
++          return;
++        }
++        auto& item = _snapshot.items[_snapshot.begin + t];
++        item.visited = true;
++        item.failed = false;
++        item.error.clear();
++      }
++    ));
++
++    for(size_t j = 0; j < _plan.num_selected(); ++j) {
++      _pipes.emplace_back(_plan.stages()[_plan.selected()[j]].type,
++        std::function<void(Pipeflow&)>([this, j](Pipeflow& pf) { _run_stage(pf, j); })
++      );
++    }
++
++    _pipeline.reset(lines, _pipes.begin(), _pipes.end());
++
++    FlowBuilder fb(_graph);
++
++    Task init = fb.emplace([this]() {
++      size_t n = _snapshot.items.size();
++      size_t b = _snapshot.cursor;
++      size_t e = b;
++      if(b < n) {
++        e = b + std::min(_window, n - b);
++      }
++      _snapshot.begin = b;
++      _snapshot.end = e;
++      _current_epoch = _snapshot.epoch + 1;
++      _buffers.clear();
++      _buffers.resize(e - b);
++      _pipeline.reset();
++    }).name("resumable_init");
++
++    Task mod = fb.composed_of(_pipeline).name("resumable_pipeline");
++
++    Task fin = fb.emplace([this]() {
++      for(auto& buf : _buffers) {
++        for(auto& ev : buf) {
++          _snapshot.events.push_back(std::move(ev));
++        }
++      }
++      _buffers.clear();
++      size_t ns = _plan.num_selected();
++      while(_snapshot.cursor < _snapshot.items.size() &&
++            _snapshot.items[_snapshot.cursor].visited &&
++            _snapshot.items[_snapshot.cursor].next == ns) {
++        ++_snapshot.cursor;
++      }
++      _snapshot.epoch = _current_epoch;
++    }).name("resumable_finalize");
++
++    init.precede(mod);
++    mod.precede(fin);
++  }
++
++  ~ResumablePipeline() = default;
++
++  ResumablePipeline(const ResumablePipeline&) = delete;
++  ResumablePipeline(ResumablePipeline&&) = delete;
++  ResumablePipeline& operator = (const ResumablePipeline&) = delete;
++  ResumablePipeline& operator = (ResumablePipeline&&) = delete;
++
++  Graph& graph() { return _graph; }
++
++  const ResumableSnapshot& snapshot() const noexcept { return _snapshot; }
++
++  size_t window() const noexcept { return _window; }
++
++  void set_window(size_t window) noexcept { _window = window; }
++
++  size_t num_lines() const noexcept { return _pipeline.num_lines(); }
++
++  void reset() {
++    _snapshot.epoch = 0;
++    _snapshot.cursor = 0;
++    _snapshot.begin = 0;
++    _snapshot.end = 0;
++    _snapshot.selected = _plan.selected();
++    _snapshot.items.clear();
++    _snapshot.items.reserve(_inputs.size());
++    for(const auto& in : _inputs) {
++      ResumableItem item;
++      item.value = in;
++      item.attempts.assign(_plan.num_selected(), 0);
++      _snapshot.items.push_back(std::move(item));
++    }
++    _snapshot.events.clear();
++    _buffers.clear();
++    _current_epoch = 0;
++  }
++
++  private:
++
++  ResumablePlan _plan;
++  std::vector<std::string> _inputs;
++  size_t _window;
++  ResumableSnapshot _snapshot;
++  size_t _current_epoch {0};
++  std::vector<std::vector<ResumableEvent>> _buffers;
++  std::vector<pipe_t> _pipes;
++  pipeline_t _pipeline;
++  Graph _graph;
++
++  void _run_stage(Pipeflow& pf, size_t j) {
++    size_t t = pf.token();
++    size_t idx = _snapshot.begin + t;
++    auto& item = _snapshot.items[idx];
++    if(item.failed || item.next != j) {
++      return;
++    }
++    size_t s = _plan.selected()[j];
++    const auto& stage = _plan.stages()[s];
++
++    size_t attempt = ++item.attempts[j];
++
++    ResumableContext ctx;
++    ctx.epoch = _current_epoch;
++    ctx.token = idx;
++    ctx.stage = s;
++    ctx.attempt = attempt;
++    ctx.name = std::string_view(stage.name);
++
++    ResumableEvent ev;
++    ev.epoch = _current_epoch;
++    ev.token = idx;
++    ev.stage = s;
++    ev.attempt = attempt;
++    ev.name = stage.name;
++
++    std::string tmp = item.value;
++    bool ok = false;
++    std::string err;
++    try {
++      stage.work(ctx, tmp);
++      ok = true;
++    }
++    catch(const std::exception& e) {
++      err = std::string(e.what());
++    }
++    catch(...) {
++      err = "non-std exception";
++    }
++
++    if(ok) {
++      item.value = std::move(tmp);
++      item.next = j + 1;
++      item.failed = false;
++      item.error.clear();
++      ev.success = true;
++      ev.value = item.value;
++    }
++    else {
++      item.failed = true;
++      item.error = err;
++      ev.success = false;
++      ev.value = item.value;
++      ev.error = err;
++    }
++    _buffers[t].push_back(std::move(ev));
++  }
++};
++
++}  // end of namespace tf
+diff --git a/taskflow/algorithm/resumable_pipeline_json.hpp b/taskflow/algorithm/resumable_pipeline_json.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..325d3613e6fa137e7ebb366ffa412cafa533516d
+--- /dev/null
++++ b/taskflow/algorithm/resumable_pipeline_json.hpp
+@@ -0,0 +1,145 @@
++#pragma once
++
++#include "resumable_pipeline.hpp"
++
++#include <cstdint>
++
++/**
++@file resumable_pipeline_json.hpp
++@brief canonical JSON projection of a resumable pipeline snapshot
++*/
++
++namespace tf {
++
++namespace detail_resumable {
++
++inline void json_hex4(std::string& out, uint32_t v) {
++  static const char* digits = "0123456789abcdef";
++  out += "\\u";
++  out += digits[(v >> 12) & 0xF];
++  out += digits[(v >> 8) & 0xF];
++  out += digits[(v >> 4) & 0xF];
++  out += digits[v & 0xF];
++}
++
++inline void json_string(std::string& out, const std::string& s) {
++  out += '"';
++  size_t n = s.size();
++  size_t i = 0;
++  while(i < n) {
++    unsigned char c = static_cast<unsigned char>(s[i]);
++    if(c < 0x80) {
++      if(c == '"') out += "\\\"";
++      else if(c == '\\') out += "\\\\";
++      else if(c < 0x20 || c == 0x7f) json_hex4(out, c);
++      else out += static_cast<char>(c);
++      ++i;
++      continue;
++    }
++    size_t len = 0;
++    uint32_t cp = 0, mn = 0;
++    if(c >= 0xC2 && c <= 0xDF) { len = 2; cp = c & 0x1F; mn = 0x80; }
++    else if(c >= 0xE0 && c <= 0xEF) { len = 3; cp = c & 0x0F; mn = 0x800; }
++    else if(c >= 0xF0 && c <= 0xF4) { len = 4; cp = c & 0x07; mn = 0x10000; }
++    bool ok = len != 0 && i + len <= n;
++    if(ok) {
++      for(size_t k = 1; k < len; ++k) {
++        unsigned char d = static_cast<unsigned char>(s[i + k]);
++        if((d & 0xC0) != 0x80) { ok = false; break; }
++        cp = (cp << 6) | (d & 0x3F);
++      }
++    }
++    if(ok && (cp < mn || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))) {
++      ok = false;
++    }
++    if(!ok) {
++      out += "\\ufffd";
++      ++i;
++      continue;
++    }
++    if(cp < 0x10000) {
++      json_hex4(out, cp);
++    }
++    else {
++      uint32_t v = cp - 0x10000;
++      json_hex4(out, 0xD800 + (v >> 10));
++      json_hex4(out, 0xDC00 + (v & 0x3FF));
++    }
++    i += len;
++  }
++  out += '"';
++}
++
++inline void json_bool(std::string& out, bool b) {
++  out += b ? "true" : "false";
++}
++
++inline void json_sizes(std::string& out, const std::vector<size_t>& v) {
++  out += '[';
++  for(size_t i = 0; i < v.size(); ++i) {
++    if(i) out += ',';
++    out += std::to_string(v[i]);
++  }
++  out += ']';
++}
++
++}  // namespace detail_resumable
++
++inline std::string resumable_pipeline_json(const ResumableSnapshot& snapshot) {
++  using namespace detail_resumable;
++  std::string out;
++  out += "{\"epoch\":";
++  out += std::to_string(snapshot.epoch);
++  out += ",\"cursor\":";
++  out += std::to_string(snapshot.cursor);
++  out += ",\"begin\":";
++  out += std::to_string(snapshot.begin);
++  out += ",\"end\":";
++  out += std::to_string(snapshot.end);
++  out += ",\"selected\":";
++  json_sizes(out, snapshot.selected);
++  out += ",\"items\":[";
++  for(size_t i = 0; i < snapshot.items.size(); ++i) {
++    const auto& it = snapshot.items[i];
++    if(i) out += ',';
++    out += "{\"value\":";
++    json_string(out, it.value);
++    out += ",\"next\":";
++    out += std::to_string(it.next);
++    out += ",\"visited\":";
++    json_bool(out, it.visited);
++    out += ",\"failed\":";
++    json_bool(out, it.failed);
++    out += ",\"error\":";
++    json_string(out, it.error);
++    out += ",\"attempts\":";
++    json_sizes(out, it.attempts);
++    out += '}';
++  }
++  out += "],\"events\":[";
++  for(size_t i = 0; i < snapshot.events.size(); ++i) {
++    const auto& ev = snapshot.events[i];
++    if(i) out += ',';
++    out += "{\"epoch\":";
++    out += std::to_string(ev.epoch);
++    out += ",\"token\":";
++    out += std::to_string(ev.token);
++    out += ",\"stage\":";
++    out += std::to_string(ev.stage);
++    out += ",\"name\":";
++    json_string(out, ev.name);
++    out += ",\"attempt\":";
++    out += std::to_string(ev.attempt);
++    out += ",\"success\":";
++    json_bool(out, ev.success);
++    out += ",\"value\":";
++    json_string(out, ev.value);
++    out += ",\"error\":";
++    json_string(out, ev.error);
++    out += '}';
++  }
++  out += "]}";
++  return out;
++}
++
++}  // end of namespace tf
+diff --git a/taskflow/algorithm/resumable_pipeline_plan.hpp b/taskflow/algorithm/resumable_pipeline_plan.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..66f689495aca2cb3982ac9d52aeed8de2039c712
+--- /dev/null
++++ b/taskflow/algorithm/resumable_pipeline_plan.hpp
+@@ -0,0 +1,188 @@
++#pragma once
++
++#include "pipeline.hpp"
++
++#include <cstddef>
++#include <functional>
++#include <limits>
++#include <stdexcept>
++#include <string>
++#include <string_view>
++#include <vector>
++
++/**
++@file resumable_pipeline_plan.hpp
++@brief resumable pipeline plan and snapshot types
++*/
++
++namespace tf {
++
++struct ResumableContext {
++  size_t epoch {0};
++  size_t token {0};
++  size_t stage {0};
++  size_t attempt {0};
++  std::string_view name {};
++};
++
++struct ResumableStage {
++  std::string name {};
++  PipeType type {PipeType::PARALLEL};
++  std::function<void(const ResumableContext&, std::string&)> work {};
++};
++
++struct ResumableItem {
++  std::string value {};
++  size_t next {0};
++  bool visited {false};
++  bool failed {false};
++  std::string error {};
++  std::vector<size_t> attempts {};
++};
++
++struct ResumableEvent {
++  size_t epoch {0};
++  size_t token {0};
++  size_t stage {0};
++  size_t attempt {0};
++  std::string name {};
++  bool success {false};
++  std::string value {};
++  std::string error {};
++};
++
++struct ResumableSnapshot {
++  size_t epoch {0};
++  size_t cursor {0};
++  size_t begin {0};
++  size_t end {0};
++  std::vector<size_t> selected {};
++  std::vector<ResumableItem> items {};
++  std::vector<ResumableEvent> events {};
++};
++
++namespace detail_resumable {
++
++inline bool is_space(char c) {
++  return c == ' ' || c == '\t' || c == '\r' || c == '\n';
++}
++
++inline std::string_view trim(std::string_view s) {
++  size_t b = 0, e = s.size();
++  while(b < e && is_space(s[b])) ++b;
++  while(e > b && is_space(s[e-1])) --e;
++  return s.substr(b, e - b);
++}
++
++inline bool valid_name(std::string_view s) {
++  if(s.empty()) return false;
++  char c = s[0];
++  if(!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_')) return false;
++  for(size_t i = 1; i < s.size(); ++i) {
++    c = s[i];
++    if(!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
++         c == '_' || c == '.' || c == '-')) return false;
++  }
++  return true;
++}
++
++inline std::string fold(std::string_view s) {
++  std::string r(s);
++  for(auto& c : r) {
++    if(c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
++  }
++  return r;
++}
++
++}  // namespace detail_resumable
++
++class ResumablePlan {
++
++  public:
++
++  ResumablePlan() = default;
++
++  explicit ResumablePlan(std::vector<ResumableStage> stages,
++                         std::string_view selection = "*") {
++
++    using namespace detail_resumable;
++
++    for(size_t i = 0; i < stages.size(); ++i) {
++      std::string_view t = trim(stages[i].name);
++      if(!valid_name(t)) {
++        throw std::invalid_argument("resumable: invalid stage name at index " + std::to_string(i));
++      }
++      std::string canon = fold(t);
++      for(size_t k = 0; k < i; ++k) {
++        if(stages[k].name == canon) {
++          throw std::invalid_argument("resumable: duplicate stage " + canon);
++        }
++      }
++      stages[i].name = canon;
++      if(stages[i].type != PipeType::SERIAL && stages[i].type != PipeType::PARALLEL) {
++        throw std::invalid_argument("resumable: invalid pipe type at index " + std::to_string(i));
++      }
++      if(!stages[i].work) {
++        throw std::invalid_argument("resumable: empty callable at index " + std::to_string(i));
++      }
++    }
++
++    std::string_view sel = trim(selection);
++    if(sel.empty()) {
++      sel = "*";
++    }
++
++    std::vector<bool> on(stages.size(), false);
++    size_t c = 0;
++    size_t pos = 0;
++    while(true) {
++      size_t comma = sel.find(',', pos);
++      std::string_view clause = trim(sel.substr(pos, comma == std::string_view::npos ? std::string_view::npos : comma - pos));
++      if(clause.empty()) {
++        throw std::invalid_argument("resumable: invalid selector at clause " + std::to_string(c));
++      }
++      bool neg = clause[0] == '!';
++      std::string_view body = neg ? clause.substr(1) : clause;
++      if(c == 0 && neg) {
++        on.assign(stages.size(), true);
++      }
++      if(body == "*") {
++        on.assign(stages.size(), !neg);
++      }
++      else {
++        if(!valid_name(body)) {
++          throw std::invalid_argument("resumable: invalid selector at clause " + std::to_string(c));
++        }
++        std::string canon = fold(body);
++        size_t idx = stages.size();
++        for(size_t k = 0; k < stages.size(); ++k) {
++          if(stages[k].name == canon) { idx = k; break; }
++        }
++        if(idx == stages.size()) {
++          throw std::invalid_argument("resumable: unknown stage " + canon);
++        }
++        on[idx] = !neg;
++      }
++      ++c;
++      if(comma == std::string_view::npos) break;
++      pos = comma + 1;
++    }
++
++    for(size_t k = 0; k < on.size(); ++k) {
++      if(on[k]) _selected.push_back(k);
++    }
++    _stages = std::move(stages);
++  }
++
++  const std::vector<ResumableStage>& stages() const noexcept { return _stages; }
++  const std::vector<size_t>& selected() const noexcept { return _selected; }
++  size_t num_stages() const noexcept { return _stages.size(); }
++  size_t num_selected() const noexcept { return _selected.size(); }
++
++  private:
++
++  std::vector<ResumableStage> _stages;
++  std::vector<size_t> _selected;
++};
++
++}  // end of namespace tf

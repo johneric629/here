@@ -1,0 +1,777 @@
+diff --git a/packages/client-typescript/.gitignore b/packages/client-typescript/.gitignore
+index 84e82b0e1795858bc0a244cbaaf32bf0ed4bb279..801eb7631201a269b405c94792837d04c3ae6aba 100644
+--- a/packages/client-typescript/.gitignore
++++ b/packages/client-typescript/.gitignore
+@@ -1 +1,2 @@
+ docs/reference/
++.audit-exports.json
+diff --git a/packages/client-typescript/scripts/audit-exports.py b/packages/client-typescript/scripts/audit-exports.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e4739aa96abe3b416116480f258ad975e338ec60
+--- /dev/null
++++ b/packages/client-typescript/scripts/audit-exports.py
+@@ -0,0 +1,16 @@
++#!/usr/bin/env python3
++"""CLI entry point for the TypeScript SDK export auditor.
++
++Usage: python3 packages/client-typescript/scripts/audit-exports.py
++           [--root DIR] [--plan FILE] [--no-types] [--write-plan FILE]
++"""
++
++import os
++import sys
++
++sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
++
++from sdk_export_audit.audit import main  # noqa: E402
++
++if __name__ == '__main__':
++    sys.exit(main())
+diff --git a/packages/client-typescript/scripts/sdk_export_audit/__init__.py b/packages/client-typescript/scripts/sdk_export_audit/__init__.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..6e3f4c22156dc15b2ee2e6ef72d3f739feeb93da
+--- /dev/null
++++ b/packages/client-typescript/scripts/sdk_export_audit/__init__.py
+@@ -0,0 +1 @@
++"""Offline export-matrix auditor for the TypeScript SDK (package marker)."""
+diff --git a/packages/client-typescript/scripts/sdk_export_audit/audit.py b/packages/client-typescript/scripts/sdk_export_audit/audit.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..dab2842573e9f89b5f85b38d98cf2cf1a80079ba
+--- /dev/null
++++ b/packages/client-typescript/scripts/sdk_export_audit/audit.py
+@@ -0,0 +1,274 @@
++"""Audit sessions: resolve, verify, diff against the baseline, persist."""
++
++import json
++import os
++import sys
++import tempfile
++
++from .plan import AuditError, AuditPlan
++from .resolver import ExportResolver
++
++__all__ = ['AuditSession', 'main', 'BASELINE_NAME']
++
++BASELINE_NAME = '.audit-exports.json'
++_SEP = '\x1f'
++_DETAIL_FIELDS = ('target', 'scope', 'expectedScope', 'bytes')
++
++
++def _dump(value):
++    return json.dumps(value, ensure_ascii=False, separators=(',', ':')) + '\n'
++
++
++def atomic_write(path, text):
++    """Write UTF-8 text through a temporary file in the same directory."""
++    directory = os.path.dirname(os.path.abspath(path))
++    fd, tmp = tempfile.mkstemp(prefix='.audit-tmp-', dir=directory)
++    try:
++        with os.fdopen(fd, 'w', encoding='utf-8', newline='') as handle:
++            handle.write(text)
++        os.replace(tmp, path)
++    except BaseException:
++        try:
++            os.unlink(tmp)
++        except OSError:
++            pass
++        raise
++
++
++def _entry_key(entry):
++    return entry['profile'] + _SEP + entry['subpath'] + _SEP + entry['target']
++
++
++def _inside(path, root):
++    try:
++        return os.path.commonpath([path, root]) == root
++    except ValueError:
++        return False
++
++
++class AuditSession:
++    """Transactional audit of one package directory under one plan."""
++
++    def __init__(self, root, plan=None):
++        self.root = os.fspath(root)
++        self.plan = plan if plan is not None else AuditPlan()
++        self.last_report = None
++
++    @property
++    def baseline_path(self):
++        return os.path.join(self.root, BASELINE_NAME)
++
++    def _load_baseline(self):
++        path = self.baseline_path
++        if not os.path.lexists(path):
++            return None
++        try:
++            with open(path, 'rb') as handle:
++                raw = handle.read()
++            data = json.loads(raw.decode('utf-8'))
++        except (OSError, ValueError, RecursionError) as exc:
++            raise AuditError(f'cannot read baseline: {exc}', 'IO', '') from None
++        if not isinstance(data, dict) or data.get('schema') != 1 or type(data.get('schema')) is not int:
++            return None
++        if data.get('plan') != self.plan.to_dict():
++            return None
++        entries = data.get('entries')
++        if not isinstance(entries, list):
++            return None
++        result = {}
++        for entry in entries:
++            if not isinstance(entry, dict):
++                return None
++            try:
++                result[_entry_key(entry)] = entry
++            except (KeyError, TypeError):
++                return None
++        return result
++
++    def run(self):
++        resolver = ExportResolver(self.root, self.plan)
++        manifest = resolver.load_manifest()
++        resolutions = resolver.resolve(manifest)
++        baseline = self._load_baseline()
++
++        real_root = os.path.realpath(self.root)
++        entries = []
++        for index, res in enumerate(resolutions):
++            if res.target is None:
++                continue
++            pointer = f'/resolutions/{index}'
++            real = os.path.realpath(os.path.join(self.root, *res.target.split('/')))
++            if not _inside(real, real_root):
++                raise AuditError(f'target {res.target!r} escapes the package root', 'ENTRY', pointer)
++            if not os.path.exists(real):
++                raise AuditError(f'target {res.target!r} does not exist', 'ENTRY', pointer)
++            if not os.path.isfile(real):
++                raise AuditError(f'target {res.target!r} is not a file', 'ENTRY', pointer)
++            try:
++                size = os.path.getsize(real)
++            except OSError as exc:
++                raise AuditError(f'cannot stat target {res.target!r}: {exc}', 'ENTRY', pointer) from None
++            entries.append({
++                'profile': res.profile,
++                'subpath': res.subpath,
++                'target': res.target,
++                'scope': res.scope,
++                'expectedScope': res.expected_scope,
++                'bytes': size,
++            })
++        for index, res in enumerate(resolutions):
++            if res.target is not None and res.expected_scope is not None and res.scope != res.expected_scope:
++                raise AuditError(
++                    f'{res.target!r} is in scope {res.scope!r} but branch {res.branch!r} expects {res.expected_scope!r}',
++                    'SCOPE',
++                    f'/resolutions/{index}',
++                )
++
++        changes = self._changes(baseline, entries)
++        missing = sum(1 for res in resolutions if res.target is None)
++        mismatches = 0
++        ok = missing == 0 and mismatches == 0
++        plan_dict = self.plan.to_dict()
++        requests = resolver.requests(manifest)
++        report = {
++            'schema': 1,
++            'root': self.root,
++            'plan': plan_dict,
++            'profiles': [
++                {'name': p['name'], 'conditions': list(p['conditions']), 'requests': list(requests)}
++                for p in self.plan.profiles
++            ],
++            'resolutions': [res.to_dict() for res in resolutions],
++            'entries': entries,
++            'summary': {
++                'profiles': len(plan_dict['profiles']),
++                'requests': len(requests),
++                'resolutions': len(resolutions),
++                'entries': len(entries),
++                'missing': missing,
++                'scopeMismatches': mismatches,
++                'ok': ok,
++            },
++            'changes': changes,
++            'ok': ok,
++        }
++        baseline_doc = {'schema': 1, 'plan': plan_dict, 'entries': entries}
++        try:
++            atomic_write(self.baseline_path, _dump(baseline_doc))
++        except OSError as exc:
++            raise AuditError(f'cannot write baseline: {exc}', 'IO', '') from None
++        self.last_report = report
++        return report
++
++    @staticmethod
++    def _changes(baseline, entries):
++        if baseline is None:
++            return {'firstScan': True, 'unchanged': True, 'added': [], 'removed': [], 'changed': []}
++        current = {_entry_key(e): e for e in entries}
++        added = sorted(k for k in current if k not in baseline)
++        removed = sorted(k for k in baseline if k not in current)
++        changed = []
++        for key in sorted(k for k in current if k in baseline):
++            old = {f: baseline[key].get(f) for f in _DETAIL_FIELDS}
++            new = {f: current[key].get(f) for f in _DETAIL_FIELDS}
++            if old != new:
++                changed.append({'key': key, 'from': old, 'to': new})
++        return {
++            'firstScan': False,
++            'unchanged': not added and not removed and not changed,
++            'added': added,
++            'removed': removed,
++            'changed': changed,
++        }
++
++
++# -- command line --------------------------------------------------------------
++
++def default_root():
++    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++
++
++def _parse_args(argv):
++    opts = {'root': None, 'plan': None, 'no_types': False, 'write_plan': None}
++    valued = {'--root': 'root', '--plan': 'plan', '--write-plan': 'write_plan'}
++    error = None
++    i = 0
++    while i < len(argv):
++        arg = argv[i]
++        name, eq, inline = arg.partition('=')
++        if name in valued and arg.startswith('--'):
++            if eq:
++                value = inline
++            elif i + 1 < len(argv):
++                i += 1
++                value = argv[i]
++            else:
++                error = error or AuditError(f'{name} requires a value', 'OPTION', '')
++                break
++            if value == '':
++                error = error or AuditError(f'{name} requires a nonempty value', 'OPTION', '')
++            opts[valued[name]] = value
++        elif arg == '--no-types':
++            opts['no_types'] = True
++        else:
++            error = error or AuditError(f'unknown argument {arg!r}', 'OPTION', '')
++        i += 1
++    return opts, error
++
++
++def _read_plan(path):
++    try:
++        with open(path, 'rb') as handle:
++            raw = handle.read()
++    except OSError as exc:
++        raise AuditError(f'cannot read plan file: {exc}', 'IO', '') from None
++    try:
++        text = raw.decode('utf-8')
++    except UnicodeDecodeError:
++        raise AuditError('plan file is not valid UTF-8', 'PLAN_JSON', '') from None
++    return AuditPlan.from_json(text)
++
++
++def _emit(stream, text):
++    buffer = getattr(stream, 'buffer', None)
++    if buffer is not None:
++        stream.flush()
++        buffer.write(text.encode('utf-8'))
++        buffer.flush()
++    else:
++        stream.write(text)
++
++
++def _run_cli(argv):
++    opts, option_error = _parse_args(argv)
++    plan = _read_plan(opts['plan']) if opts['plan'] else AuditPlan()
++    if option_error is not None:
++        raise option_error
++    if opts['no_types']:
++        plan = AuditPlan(profiles=plan.profiles, subpaths=plan.subpaths, include_types=False)
++    root = opts['root']
++    if root is not None and not os.path.isfile(os.path.join(root, 'package.json')):
++        raise AuditError(f'--root {root!r} does not contain package.json', 'OPTION', '')
++    if opts['write_plan']:
++        target = opts['write_plan']
++        try:
++            parent = os.path.dirname(os.path.abspath(target))
++            os.makedirs(parent, exist_ok=True)
++            atomic_write(target, plan.to_json())
++        except OSError as exc:
++            raise AuditError(f'cannot write plan file: {exc}', 'IO', '') from None
++        return 0
++    session = AuditSession(root if root is not None else default_root(), plan)
++    report = session.run()
++    _emit(sys.stdout, _dump(report))
++    return 0 if report['ok'] else 1
++
++
++def main(argv=None):
++    if argv is None:
++        argv = sys.argv[1:]
++    try:
++        return _run_cli(list(argv))
++    except AuditError as error:
++        _emit(sys.stderr, f'{error} {error.message}\n')
++        return 2
+diff --git a/packages/client-typescript/scripts/sdk_export_audit/plan.py b/packages/client-typescript/scripts/sdk_export_audit/plan.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..8221f3cf668c5823570c0b2b18aea90007aebaea
+--- /dev/null
++++ b/packages/client-typescript/scripts/sdk_export_audit/plan.py
+@@ -0,0 +1,234 @@
++"""Audit plans: the reusable, serializable description of one audit."""
++
++import json
++import math
++import re
++
++__all__ = ['AuditError', 'AuditPlan', 'validate_subpath']
++
++_NAME_RE = re.compile(r'[A-Za-z][A-Za-z0-9_-]*')
++_FORBIDDEN_CONDITIONS = ('default', 'types')
++_MAX_PROFILES = 32
++_MAX_SUBPATHS = 256
++_FIELDS = ('schema', 'profiles', 'subpaths', 'includeTypes')
++_BAD_CHARS = ('\\', '%', '\x00', '?', '#', '*')
++_BAD_SEGMENTS = ('', '.', '..', 'node_modules')
++
++
++class AuditError(ValueError):
++    """An audit failure carrying a code and an RFC 6901 pointer."""
++
++    def __init__(self, message, code, pointer=''):
++        super().__init__(message)
++        self.message = message
++        self.code = code
++        self.pointer = pointer
++
++    def __str__(self):
++        return f'{self.code}:{self.pointer}'
++
++
++def escape_token(token):
++    return str(token).replace('~', '~0').replace('/', '~1')
++
++
++def join_pointer(base, *tokens):
++    return base + ''.join('/' + escape_token(t) for t in tokens)
++
++
++def validate_subpath(value, pointer='', code='OPTION'):
++    """Lexically validate a concrete export request."""
++    if not isinstance(value, str):
++        raise AuditError('export request must be a string', code, pointer)
++    if value == '.':
++        return None
++    if not value.startswith('./'):
++        raise AuditError(f'export request must be "." or start with "./": {value!r}', code, pointer)
++    for ch in _BAD_CHARS:
++        if ch in value:
++            raise AuditError(f'export request contains a forbidden character {ch!r}', code, pointer)
++    for segment in value[2:].split('/'):
++        if segment in _BAD_SEGMENTS:
++            raise AuditError(f'export request has a forbidden segment {segment!r}', code, pointer)
++    return None
++
++
++def _default_profiles():
++    return [
++        {'name': 'import', 'conditions': ['node', 'import']},
++        {'name': 'require', 'conditions': ['node', 'require']},
++    ]
++
++
++def _json_copy(value, pointer, code, active):
++    """Copy a JSON-compatible value (tuples become lists)."""
++    if value is None or isinstance(value, (bool, str)):
++        return value
++    if isinstance(value, int):
++        return int(value)
++    if isinstance(value, float):
++        if not math.isfinite(value):
++            raise AuditError('non-finite number', code, pointer)
++        return float(value)
++    if isinstance(value, (list, tuple, dict)):
++        if id(value) in active:
++            raise AuditError('cyclic value', code, pointer)
++        active.add(id(value))
++        try:
++            if isinstance(value, dict):
++                out = {}
++                for key, item in value.items():
++                    if not isinstance(key, str):
++                        raise AuditError('object keys must be strings', code, pointer)
++                    out[key] = _json_copy(item, join_pointer(pointer, key), code, active)
++                return out
++            return [_json_copy(item, join_pointer(pointer, i), code, active) for i, item in enumerate(value)]
++        finally:
++            active.discard(id(value))
++    raise AuditError(f'value of type {type(value).__name__} is not JSON-compatible', code, pointer)
++
++
++def _check_name(value, pointer, code, what):
++    if not isinstance(value, str) or _NAME_RE.fullmatch(value) is None:
++        raise AuditError(f'{what} must match [A-Za-z][A-Za-z0-9_-]*', code, pointer)
++
++
++def _check_profiles(value, code):
++    if value is None:
++        return _default_profiles()
++    if not isinstance(value, list):
++        raise AuditError('profiles must be a list or null', code, '/profiles')
++    if not 1 <= len(value) <= _MAX_PROFILES:
++        raise AuditError(f'profiles must contain 1..{_MAX_PROFILES} entries', code, '/profiles')
++    names = set()
++    out = []
++    for index, entry in enumerate(value):
++        pointer = f'/profiles/{index}'
++        if not isinstance(entry, dict) or set(entry) != {'name', 'conditions'}:
++            raise AuditError('profile must have exactly the keys name and conditions', code, pointer)
++        name = entry['name']
++        _check_name(name, pointer + '/name', code, 'profile name')
++        if name in names:
++            raise AuditError(f'duplicate profile name {name!r}', code, pointer + '/name')
++        names.add(name)
++        conditions = entry['conditions']
++        if not isinstance(conditions, list):
++            raise AuditError('conditions must be a list', code, pointer + '/conditions')
++        seen = set()
++        for cindex, condition in enumerate(conditions):
++            cpointer = f'{pointer}/conditions/{cindex}'
++            _check_name(condition, cpointer, code, 'condition')
++            if condition in _FORBIDDEN_CONDITIONS:
++                raise AuditError(f'condition {condition!r} is controlled by the auditor', code, cpointer)
++            if condition in seen:
++                raise AuditError(f'duplicate condition {condition!r}', code, cpointer)
++            seen.add(condition)
++        out.append({'name': name, 'conditions': list(conditions)})
++    return out
++
++
++def _check_subpaths(value, code):
++    if value is None:
++        return None
++    if not isinstance(value, list):
++        raise AuditError('subpaths must be a list or null', code, '/subpaths')
++    if len(value) > _MAX_SUBPATHS:
++        raise AuditError(f'subpaths must contain at most {_MAX_SUBPATHS} entries', code, '/subpaths')
++    seen = set()
++    for index, request in enumerate(value):
++        pointer = f'/subpaths/{index}'
++        validate_subpath(request, pointer, code)
++        if request in seen:
++            raise AuditError(f'duplicate export request {request!r}', code, pointer)
++        seen.add(request)
++    return list(value)
++
++
++def _check_include_types(value, code):
++    if type(value) is not bool:
++        raise AuditError('includeTypes must be a bool', code, '/includeTypes')
++    return value
++
++
++def _reject_constant(name):
++    raise ValueError(f'non-standard JSON constant {name}')
++
++
++def _pairs_hook(pairs):
++    out = {}
++    for key, value in pairs:
++        if key in out:
++            raise ValueError(f'duplicate key {key!r}')
++        out[key] = value
++    return out
++
++
++class AuditPlan:
++    """Immutable description of the profiles and requests one audit covers."""
++
++    def __init__(self, *, profiles=None, subpaths=None, include_types=True):
++        active = set()
++        profiles = _json_copy(profiles, '/profiles', 'OPTION', active)
++        subpaths = _json_copy(subpaths, '/subpaths', 'OPTION', active)
++        include_types = _json_copy(include_types, '/includeTypes', 'OPTION', active)
++        self._init(profiles, subpaths, include_types, 'OPTION')
++
++    def _init(self, profiles, subpaths, include_types, code):
++        self._profiles = _check_profiles(profiles, code)
++        self._subpaths = _check_subpaths(subpaths, code)
++        self._include_types = _check_include_types(include_types, code)
++
++    @property
++    def profiles(self):
++        return [{'name': p['name'], 'conditions': list(p['conditions'])} for p in self._profiles]
++
++    @property
++    def subpaths(self):
++        return None if self._subpaths is None else list(self._subpaths)
++
++    @property
++    def include_types(self):
++        return self._include_types
++
++    def to_dict(self):
++        return {
++            'schema': 1,
++            'profiles': self.profiles,
++            'subpaths': self.subpaths,
++            'includeTypes': self._include_types,
++        }
++
++    def to_json(self):
++        return json.dumps(self.to_dict(), ensure_ascii=False, separators=(',', ':')) + '\n'
++
++    @classmethod
++    def from_json(cls, text):
++        if not isinstance(text, str):
++            raise AuditError('plan document must be a string', 'PLAN_JSON', '')
++        try:
++            doc = json.loads(text, object_pairs_hook=_pairs_hook, parse_constant=_reject_constant)
++        except (ValueError, RecursionError) as exc:
++            raise AuditError(f'plan document is not strict JSON: {exc}', 'PLAN_JSON', '') from None
++        if not isinstance(doc, dict):
++            raise AuditError('plan document must be a JSON object', 'PLAN_SCHEMA', '')
++        if set(doc) != set(_FIELDS):
++            missing = [f for f in _FIELDS if f not in doc]
++            unknown = sorted(f for f in doc if f not in _FIELDS)
++            raise AuditError(f'plan fields mismatch (missing {missing}, unknown {unknown})', 'PLAN_SCHEMA', '')
++        schema = doc['schema']
++        if type(schema) is not int or schema != 1:
++            raise AuditError('unsupported plan schema version', 'PLAN_SCHEMA', '/schema')
++        plan = cls.__new__(cls)
++        plan._init(doc['profiles'], doc['subpaths'], doc['includeTypes'], 'PLAN_SCHEMA')
++        return plan
++
++    def __eq__(self, other):
++        if not isinstance(other, AuditPlan):
++            return NotImplemented
++        return self.to_dict() == other.to_dict()
++
++    def __hash__(self):
++        return hash(self.to_json())
++
++    def __repr__(self):
++        return f'AuditPlan({self.to_json().strip()})'
+diff --git a/packages/client-typescript/scripts/sdk_export_audit/resolver.py b/packages/client-typescript/scripts/sdk_export_audit/resolver.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..46d0a828acbe6bb554a70a4a1636745d4d437043
+--- /dev/null
++++ b/packages/client-typescript/scripts/sdk_export_audit/resolver.py
+@@ -0,0 +1,168 @@
++"""Export resolution for the bounded export-audit dialect."""
++
++import json
++import os
++import posixpath
++
++from .plan import AuditError, join_pointer, validate_subpath
++
++__all__ = ['ExportResolver', 'Resolution']
++
++_EXPECTED_SCOPE = {'import': 'module', 'require': 'commonjs'}
++
++
++class Resolution:
++    """One profile x request resolution result."""
++
++    __slots__ = ('profile', 'subpath', 'conditions', 'branch', 'target', 'scope', 'expected_scope')
++
++    def __init__(self, profile, subpath, conditions, branch, target, scope, expected_scope):
++        self.profile = profile
++        self.subpath = subpath
++        self.conditions = list(conditions)
++        self.branch = branch
++        self.target = target
++        self.scope = scope
++        self.expected_scope = expected_scope
++
++    def to_dict(self):
++        return {
++            'profile': self.profile,
++            'subpath': self.subpath,
++            'conditions': list(self.conditions),
++            'branch': self.branch,
++            'target': self.target,
++            'scope': self.scope,
++            'expectedScope': self.expected_scope,
++        }
++
++    def __eq__(self, other):
++        if not isinstance(other, Resolution):
++            return NotImplemented
++        return self.to_dict() == other.to_dict()
++
++    def __repr__(self):
++        return f'Resolution({self.to_dict()!r})'
++
++
++def _read_json_object(path):
++    with open(path, 'rb') as handle:
++        raw = handle.read()
++    return json.loads(raw.decode('utf-8'))
++
++
++class ExportResolver:
++    """Maps a package manifest plus an AuditPlan to resolved targets."""
++
++    def __init__(self, root, plan):
++        self.root = os.fspath(root)
++        self.plan = plan
++
++    def load_manifest(self):
++        path = os.path.join(self.root, 'package.json')
++        try:
++            manifest = _read_json_object(path)
++        except (OSError, ValueError, RecursionError) as exc:
++            raise AuditError(f'cannot read package.json: {exc}', 'MANIFEST', '') from None
++        if not isinstance(manifest, dict):
++            raise AuditError('package.json is not a JSON object', 'MANIFEST', '')
++        return manifest
++
++    # -- helpers -----------------------------------------------------------
++
++    def _exports(self, manifest):
++        if 'imports' in manifest:
++            raise AuditError('subpath imports are outside the audit dialect', 'RESOLVE', '/imports')
++        if 'exports' not in manifest:
++            main = manifest.get('main')
++            if main is None:
++                return {}
++            return {'.': main}
++        exports = manifest['exports']
++        if not isinstance(exports, dict):
++            raise AuditError('exports must be an object of concrete requests', 'RESOLVE', '/exports')
++        for key in exports:
++            validate_subpath(key, join_pointer('/exports', key), 'RESOLVE')
++        return exports
++
++    def _branches(self, value, pointer):
++        if isinstance(value, str):
++            return [('default', value)]
++        if not isinstance(value, dict):
++            raise AuditError('export value must be a target string or condition object', 'RESOLVE', pointer)
++        branches = []
++        for condition, target in value.items():
++            cpointer = join_pointer(pointer, condition)
++            if '*' in condition or condition.startswith('.'):
++                raise AuditError('pattern or subpath keys are outside the audit dialect', 'RESOLVE', cpointer)
++            if not isinstance(target, str):
++                raise AuditError('condition value must be a target string', 'RESOLVE', cpointer)
++            branches.append((condition, target))
++        return branches
++
++    def _target(self, target, pointer):
++        if not target.startswith('./') or '*' in target or target.endswith('/'):
++            raise AuditError(f'unresolvable target {target!r}', 'RESOLVE', pointer)
++        normalized = posixpath.normpath(target[2:])
++        if normalized in ('', '.'):
++            raise AuditError(f'unresolvable target {target!r}', 'RESOLVE', pointer)
++        return normalized
++
++    def module_scope(self, target):
++        """Nearest package.json ``type`` between the target and the root."""
++        if target is None or target == '..' or target.startswith('../'):
++            return None
++        parts = target.split('/')[:-1]
++        while True:
++            candidate = os.path.join(self.root, *parts, 'package.json')
++            if os.path.isfile(candidate):
++                try:
++                    data = _read_json_object(candidate)
++                except (OSError, ValueError, RecursionError):
++                    data = None
++                if isinstance(data, dict):
++                    return 'module' if data.get('type') == 'module' else 'commonjs'
++            if not parts:
++                return 'commonjs'
++            parts = parts[:-1]
++
++    def requests(self, manifest=None):
++        if manifest is None:
++            manifest = self.load_manifest()
++        exports = self._exports(manifest)
++        subpaths = self.plan.subpaths
++        if subpaths is None:
++            return list(exports)
++        return subpaths
++
++    def resolve(self, manifest=None):
++        if manifest is None:
++            manifest = self.load_manifest()
++        exports = self._exports(manifest)
++        subpaths = self.plan.subpaths
++        requests = list(exports) if subpaths is None else subpaths
++        for index, request in enumerate(requests):
++            validate_subpath(request, f'/subpaths/{index}', 'RESOLVE')
++        include_types = self.plan.include_types
++        results = []
++        for profile in self.plan.profiles:
++            enabled = list(profile['conditions'])
++            if include_types:
++                enabled.append('types')
++            enabled.append('default')
++            enabled_set = set(enabled)
++            for request in requests:
++                branch = target = scope = expected = None
++                if request in exports:
++                    pointer = join_pointer('/exports', request) if 'exports' in manifest else '/main'
++                    for condition, raw in self._branches(exports[request], pointer):
++                        if condition in enabled_set:
++                            branch = condition
++                            bpointer = pointer if isinstance(exports[request], str) else join_pointer(pointer, condition)
++                            target = self._target(raw, bpointer)
++                            break
++                if target is not None:
++                    scope = self.module_scope(target)
++                    expected = _EXPECTED_SCOPE.get(branch)
++                results.append(Resolution(profile['name'], request, enabled, branch, target, scope, expected))
++        return results
+diff --git a/packages/client-typescript/scripts/tasks.js b/packages/client-typescript/scripts/tasks.js
+index 2b20498eed6e7867c02637c9a53c439f0ecab42a..f0c84b0d42922364636618e1d399f79408fac101 100644
+--- a/packages/client-typescript/scripts/tasks.js
++++ b/packages/client-typescript/scripts/tasks.js
+@@ -184,6 +184,17 @@ function makePostBuildAction() {
+ 	};
+ }
+ 
++function makeAuditExportsAction() {
++	return {
++		run: async (ctx, task) => {
++			// Export-matrix gate: always runs, before create-package's
++			// incremental-build shortcut, so a stale or broken dist/ never packs.
++			task.output = 'Auditing package exports...';
++			await execCommand('python3', [path.join(__dirname, 'audit-exports.py')], { task, cwd: PACKAGE_DIR });
++		},
++	};
++}
++
+ function makeCreateNpmPackageAction() {
+ 	return {
+ 		run: async (ctx, task) => {
+@@ -351,6 +362,7 @@ module.exports = {
+ 		{ name: 'client-typescript:generate-types', action: makeGenerateTypesAction },
+ 		{ name: 'client-typescript:compile-cli', action: makeCompileCliAction },
+ 		{ name: 'client-typescript:post-build', action: makePostBuildAction },
++		{ name: 'client-typescript:audit-exports', action: makeAuditExportsAction },
+ 		{ name: 'client-typescript:create-package', action: makeCreateNpmPackageAction },
+ 		{ name: 'client-typescript:sync', action: makeCopyToServerStaticAction },
+ 		{ name: 'client-typescript:run-jest', action: makeRunJestAction },
+@@ -365,7 +377,7 @@ module.exports = {
+ 			name: 'client-typescript:build',
+ 			action: () => ({
+ 				description: 'Build client-typescript',
+-				steps: ['client-docs:agent', 'client-common:stamp', 'client-typescript:sync-version', parallel(['client-typescript:compile-cjs', 'client-typescript:compile-esm', 'client-typescript:generate-types'], 'Compile sources'), 'client-typescript:compile-cli', 'client-typescript:post-build', 'client-typescript:create-package', 'client-typescript:sync', 'client-typescript:docs-generate'],
++				steps: ['client-docs:agent', 'client-common:stamp', 'client-typescript:sync-version', parallel(['client-typescript:compile-cjs', 'client-typescript:compile-esm', 'client-typescript:generate-types'], 'Compile sources'), 'client-typescript:compile-cli', 'client-typescript:post-build', 'client-typescript:audit-exports', 'client-typescript:create-package', 'client-typescript:sync', 'client-typescript:docs-generate'],
+ 			}),
+ 		},
+ 		{
+@@ -424,6 +436,7 @@ module.exports = {
+ 				run: async (ctx, task) => {
+ 					await removeDirs([LOCAL_DIST]);
+ 					await removeDirAndParents(PROJECT_ROOT, [PACKAGE_DIST, SERVER_STATIC_DIR, path.join(BUILD_ROOT, 'clients', 'typescript')]);
++					await require('fs').promises.rm(path.join(PACKAGE_DIR, '.audit-exports.json'), { force: true });
+ 					await setState(SRC_HASH_KEY, null);
+ 					task.output = 'Cleaned client-typescript';
+ 				},

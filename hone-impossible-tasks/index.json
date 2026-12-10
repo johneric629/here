@@ -1,0 +1,154 @@
+[
+ {
+  "folder": "2026-12-02_d0b14f69",
+  "challenge_id": "d0b14f699f46428bbdae37df135251c3",
+  "validator": "V3/TAO.app",
+  "other_miners": 40,
+  "other_passed": 0,
+  "our_result": "check_failed"
+ },
+ {
+  "folder": "2026-12-03_eb4ca3be",
+  "challenge_id": "eb4ca3be53f84367a111716aa3c49ca2",
+  "validator": "Yuma",
+  "other_miners": 11,
+  "other_passed": 0,
+  "our_result": "check_failed"
+ },
+ {
+  "folder": "2026-12-03_a4bab514",
+  "challenge_id": "a4bab514f4ad4aac93eaababeb19fc92",
+  "validator": "V3/TAO.app",
+  "other_miners": 69,
+  "other_passed": 0,
+  "our_result": "check_failed"
+ },
+ {
+  "folder": "2026-12-03_d7cb6783",
+  "challenge_id": "d7cb6783cf6349d08bc1a172cd816182",
+  "validator": "WildSage",
+  "other_miners": 23,
+  "other_passed": 0,
+  "our_result": "check_failed"
+ },
+ {
+  "folder": "2026-12-03_adf76b59",
+  "challenge_id": "adf76b59fa95422da3f35126b7b3669b",
+  "validator": "V3/TAO.app",
+  "other_miners": 72,
+  "other_passed": 0,
+  "our_result": "check_failed"
+ },
+ {
+  "folder": "2026-12-03_dc48a468",
+  "challenge_id": "dc48a4687cb5445a82517935b165aafa",
+  "validator": "WildSage",
+  "other_miners": 27,
+  "other_passed": 0,
+  "our_result": "check_failed"
+ },
+ {
+  "folder": "2026-12-04_66659237",
+  "challenge_id": "66659237be2b444fb59b6d8fea407752",
+  "validator": "WildSage",
+  "other_miners": 55,
+  "other_passed": 0,
+  "our_result": "check_failed"
+ },
+ {
+  "folder": "2026-12-04_67a2ae64",
+  "challenge_id": "67a2ae6404f240ada2ebaa930e51e25b",
+  "validator": "Yuma",
+  "other_miners": 21,
+  "other_passed": 0,
+  "our_result": "check_failed"
+ },
+ {
+  "folder": "2026-12-04_7e722c3d",
+  "challenge_id": "7e722c3dceec47e5baee7dad45e8e015",
+  "validator": "Yuma",
+  "other_miners": 54,
+  "other_passed": 0,
+  "our_result": "check_failed"
+ },
+ {
+  "folder": "2026-12-04_26bd31b2",
+  "challenge_id": "26bd31b25ac84f9bbb5eb68c3f5ae89a",
+  "validator": "V3/TAO.app",
+  "other_miners": 80,
+  "other_passed": 0,
+  "our_result": "check_failed"
+ },
+ {
+  "folder": "2026-12-04_fb63d847",
+  "challenge_id": "fb63d847984046718b63f6ad238a03d5",
+  "validator": "Yuma",
+  "other_miners": 60,
+  "other_passed": 0,
+  "our_result": "check_failed"
+ },
+ {
+  "folder": "2026-12-05_e3488354",
+  "challenge_id": "e348835466d0453bb87c9c10f8a2e4ce",
+  "validator": "Yuma",
+  "other_miners": 76,
+  "other_passed": 0,
+  "our_result": "check_failed"
+ },
+ {
+  "folder": "2026-12-05_94b0af06",
+  "challenge_id": "94b0af06edfc4347a3d3ef77ad0c65dc",
+  "validator": "V3/TAO.app",
+  "other_miners": 75,
+  "other_passed": 0,
+  "our_result": "check_failed"
+ },
+ {
+  "folder": "2026-12-05_c20c1569",
+  "challenge_id": "c20c156921ec4ef78e61d7bc3797b309",
+  "validator": "Yuma",
+  "other_miners": 87,
+  "other_passed": 0,
+  "our_result": "check_failed"
+ },
+ {
+  "folder": "2026-12-05_26ac8b5d",
+  "challenge_id": "26ac8b5d5c7848fbbc586abbf8aec653",
+  "validator": "WildSage",
+  "other_miners": 88,
+  "other_passed": 0,
+  "our_result": "check_failed"
+ },
+ {
+  "folder": "2026-12-06_799a08d6",
+  "challenge_id": "799a08d6885b467a9a2fad59732526ce",
+  "validator": "WildSage",
+  "other_miners": 86,
+  "other_passed": 0,
+  "our_result": "check_failed"
+ },
+ {
+  "folder": "2026-12-06_bcc55b4d",
+  "challenge_id": "bcc55b4dbd2f4cc79724e82b3026fd83",
+  "validator": "WildSage",
+  "other_miners": 78,
+  "other_passed": 0,
+  "our_result": "check_failed"
+ },
+ {
+  "folder": "2026-12-06_249006e9",
+  "challenge_id": "249006e99907424087e5bcbd36b175b6",
+  "validator": "Yuma",
+  "other_miners": 81,
+  "other_passed": 0,
+  "our_result": "check_failed"
+ },
+ {
+  "folder": "2026-12-07_da8b9490",
+  "challenge_id": "da8b949038da4984953917fcf077b677",
+  "validator": "Yuma",
+  "other_miners": 65,
+  "other_passed": 0,
+  "our_result": "check_failed"
+ }
+]

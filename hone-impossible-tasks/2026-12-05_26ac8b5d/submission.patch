@@ -1,0 +1,777 @@
+diff --git a/dependencies/jsoncppdist/journal_checkpoint.cpp b/dependencies/jsoncppdist/journal_checkpoint.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..eade77a636e514b15a1bc851931df1f86ec1ce16
+--- /dev/null
++++ b/dependencies/jsoncppdist/journal_checkpoint.cpp
+@@ -0,0 +1,129 @@
++// Checkpoint encoding, validation and replay of the journal.
++#include "journal_internal.h"
++
++#include <cstring>
++#include <utility>
++
++namespace Json {
++namespace Journal {
++namespace detail {
++
++namespace {
++
++const Value* member(const Value& v, const char* k) {
++  return v.find(k, k + std::strlen(k));
++}
++
++bool unsignedOf(const Value* v, std::uint64_t& out) {
++  if (!v)
++    return false;
++  if (v->type() == uintValue) {
++    out = v->asLargestUInt();
++    return true;
++  }
++  if (v->type() == intValue && v->asLargestInt() >= 0) {
++    out = std::uint64_t(v->asLargestInt());
++    return true;
++  }
++  return false;
++}
++
++Value usageValue(const Usage& u) {
++  Value out(objectValue);
++  out["nodes"] = Value(Json::UInt64(u.nodes));
++  out["string_bytes"] = Value(Json::UInt64(u.string_bytes));
++  out["depth"] = Value(Json::UInt64(u.depth));
++  return out;
++}
++
++} // namespace
++
++Value makeCheckpoint(const State& s) {
++  Value cp(objectValue);
++  cp["format"] = "jsoncpp-journal";
++  cp["version"] = 1;
++  cp["cursor"] = Value(Json::UInt64(s.cursor));
++  Value limits(objectValue);
++  limits["max_nodes"] = Value(Json::UInt64(s.limits.max_nodes));
++  limits["max_string_bytes"] = Value(Json::UInt64(s.limits.max_string_bytes));
++  limits["max_depth"] = Value(Json::UInt64(s.limits.max_depth));
++  cp["limits"] = limits;
++  cp["usage"] = usageValue(measure(s.work));
++  cp["document"] = normalize(s.document);
++  cp["operations"] = normalize(s.patch);
++  cp["state"] = normalize(s.work);
++  return cp;
++}
++
++Error restoreState(const Value& cp, State& out) {
++  const Error bad = Error::invalid_checkpoint;
++  if (cp.type() != objectValue)
++    return bad;
++  const Value* format = member(cp, "format");
++  const Value* version = member(cp, "version");
++  const Value* cursor = member(cp, "cursor");
++  const Value* limits = member(cp, "limits");
++  const Value* document = member(cp, "document");
++  const Value* operations = member(cp, "operations");
++  const Value* state = member(cp, "state");
++  if (!format || !version || !cursor || !limits || !document || !operations ||
++      !state)
++    return bad;
++  if (format->type() != stringValue || format->asString() != "jsoncpp-journal")
++    return bad;
++  std::uint64_t ver = 0;
++  if (!unsignedOf(version, ver) || ver != 1)
++    return bad;
++  if (limits->type() != objectValue)
++    return bad;
++  Limits lim;
++  if (!unsignedOf(member(*limits, "max_nodes"), lim.max_nodes) ||
++      !unsignedOf(member(*limits, "max_string_bytes"), lim.max_string_bytes) ||
++      !unsignedOf(member(*limits, "max_depth"), lim.max_depth))
++    return bad;
++  if (lim.max_depth > kMaxDocumentDepth)
++    return bad;
++  std::uint64_t cur = 0;
++  if (!unsignedOf(cursor, cur))
++    return bad;
++  if (operations->type() != arrayValue || cur > operations->size())
++    return bad;
++  if (!checkValue(*document, kMaxDocumentDepth) ||
++      !checkValue(*operations, kMaxPatchDepth) ||
++      !checkValue(*state, kMaxDocumentDepth))
++    return bad;
++
++  State s;
++  s.limits = lim;
++  s.document = normalize(*document);
++  s.patch = normalize(*operations);
++  s.work = s.document;
++  s.usage = measure(s.work);
++  if (!fits(s.usage, lim))
++    return bad;
++  for (std::uint64_t i = 0; i < cur; ++i)
++    if (apply(s.work, s.patch[ArrayIndex(i)], lim, s.usage, nullptr) !=
++        Error::ok)
++      return bad;
++  if (!(s.work == normalize(*state)))
++    return bad;
++  if (const Value* usage = member(cp, "usage")) {
++    Usage stored;
++    if (usage->type() != objectValue ||
++        !unsignedOf(member(*usage, "nodes"), stored.nodes) ||
++        !unsignedOf(member(*usage, "string_bytes"), stored.string_bytes) ||
++        !unsignedOf(member(*usage, "depth"), stored.depth))
++      return bad;
++    if (stored.nodes != s.usage.nodes ||
++        stored.string_bytes != s.usage.string_bytes ||
++        stored.depth != s.usage.depth)
++      return bad;
++  }
++  s.cursor = std::size_t(cur);
++  out = std::move(s);
++  return Error::ok;
++}
++
++} // namespace detail
++} // namespace Journal
++} // namespace Json
+diff --git a/dependencies/jsoncppdist/journal_core.cpp b/dependencies/jsoncppdist/journal_core.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..ad07ce5eae8e93fa0b3eac472e8449bd4813196e
+--- /dev/null
++++ b/dependencies/jsoncppdist/journal_core.cpp
+@@ -0,0 +1,362 @@
++// Pointer decoding, quotas and the transactional engine of the journal.
++#include "journal_internal.h"
++
++#include <cmath>
++#include <cstring>
++#include <limits>
++#include <string>
++#include <vector>
++
++namespace Json {
++namespace Journal {
++namespace detail {
++
++namespace {
++
++using Tokens = std::vector<std::string>;
++
++const Value* member(const Value& v, const char* k) {
++  return v.find(k, k + std::strlen(k));
++}
++
++const Value* findKey(const Value& v, const std::string& k) {
++  return v.find(k.data(), k.data() + k.size());
++}
++
++bool checkRec(const Value& v, std::uint64_t maxDepth, std::uint64_t depth) {
++  if (depth > maxDepth)
++    return false;
++  switch (v.type()) {
++  case realValue:
++    return std::isfinite(v.asDouble());
++  case arrayValue:
++  case objectValue:
++    for (auto it = v.begin(); it != v.end(); ++it)
++      if (!checkRec(*it, maxDepth, depth + 1))
++        return false;
++    return true;
++  default:
++    return true;
++  }
++}
++
++void measureRec(const Value& v, std::uint64_t depth, Usage& u) {
++  ++u.nodes;
++  if (depth > u.depth)
++    u.depth = depth;
++  if (v.type() == stringValue) {
++    const char* b = nullptr;
++    const char* e = nullptr;
++    if (v.getString(&b, &e))
++      u.string_bytes += std::uint64_t(e - b);
++  } else if (v.type() == arrayValue) {
++    const ArrayIndex n = v.size();
++    for (ArrayIndex i = 0; i < n; ++i)
++      measureRec(v[i], depth + 1, u);
++  } else if (v.type() == objectValue) {
++    for (auto it = v.begin(); it != v.end(); ++it) {
++      u.string_bytes += it.name().size();
++      measureRec(*it, depth + 1, u);
++    }
++  }
++}
++
++Error decode(const std::string& p, Tokens& out) {
++  out.clear();
++  if (p.empty())
++    return Error::ok;
++  if (p[0] != '/')
++    return Error::invalid_pointer;
++  std::string cur;
++  for (std::size_t i = 1; i <= p.size(); ++i) {
++    if (i == p.size() || p[i] == '/') {
++      out.push_back(cur);
++      cur.clear();
++      continue;
++    }
++    const char c = p[i];
++    if (c == '~') {
++      if (i + 1 >= p.size())
++        return Error::invalid_pointer;
++      const char d = p[i + 1];
++      if (d == '0')
++        cur += '~';
++      else if (d == '1')
++        cur += '/';
++      else
++        return Error::invalid_pointer;
++      ++i;
++    } else {
++      cur += c;
++    }
++  }
++  return Error::ok;
++}
++
++Error parseIndex(const std::string& t, ArrayIndex& out) {
++  if (t.empty() || (t.size() > 1 && t[0] == '0'))
++    return Error::invalid_index;
++  unsigned long long v = 0;
++  for (char c : t) {
++    if (c < '0' || c > '9')
++      return Error::invalid_index;
++    v = v * 10 + unsigned(c - '0');
++    if (v > std::numeric_limits<ArrayIndex>::max())
++      return Error::invalid_index;
++  }
++  out = ArrayIndex(v);
++  return Error::ok;
++}
++
++Error walk(Value& root, const Tokens& toks, std::size_t n, Value*& out) {
++  Value* cur = &root;
++  for (std::size_t i = 0; i < n; ++i) {
++    const std::string& t = toks[i];
++    if (cur->type() == objectValue) {
++      const Value* m = findKey(*cur, t);
++      if (!m)
++        return Error::missing;
++      cur = const_cast<Value*>(m);
++    } else if (cur->type() == arrayValue) {
++      ArrayIndex idx = 0;
++      const Error e = parseIndex(t, idx);
++      if (e != Error::ok)
++        return e;
++      if (idx >= cur->size())
++        return Error::missing;
++      cur = &(*cur)[idx];
++    } else {
++      return Error::wrong_type;
++    }
++  }
++  out = cur;
++  return Error::ok;
++}
++
++Error getAt(Value& root, const Tokens& toks, Value*& out) {
++  return walk(root, toks, toks.size(), out);
++}
++
++Error removeAt(Value& root, const Tokens& toks) {
++  if (toks.empty()) {
++    root = Value();
++    return Error::ok;
++  }
++  Value* parent = nullptr;
++  Error e = walk(root, toks, toks.size() - 1, parent);
++  if (e != Error::ok)
++    return e;
++  const std::string& t = toks.back();
++  if (parent->type() == objectValue) {
++    if (!findKey(*parent, t))
++      return Error::missing;
++    parent->removeMember(t.data(), t.data() + t.size(), nullptr);
++    return Error::ok;
++  }
++  if (parent->type() == arrayValue) {
++    ArrayIndex idx = 0;
++    e = parseIndex(t, idx);
++    if (e != Error::ok)
++      return e;
++    if (idx >= parent->size())
++      return Error::missing;
++    parent->removeIndex(idx, nullptr);
++    return Error::ok;
++  }
++  return Error::wrong_type;
++}
++
++Error addAt(Value& root, const Tokens& toks, Value val) {
++  if (toks.empty()) {
++    root.swap(val);
++    return Error::ok;
++  }
++  Value* parent = nullptr;
++  Error e = walk(root, toks, toks.size() - 1, parent);
++  if (e != Error::ok)
++    return e;
++  const std::string& t = toks.back();
++  if (parent->type() == objectValue) {
++    (*parent)[t].swap(val);
++    return Error::ok;
++  }
++  if (parent->type() == arrayValue) {
++    const ArrayIndex size = parent->size();
++    ArrayIndex idx = size;
++    if (t != "-") {
++      e = parseIndex(t, idx);
++      if (e != Error::ok)
++        return e;
++      if (idx > size)
++        return Error::missing;
++    }
++    if (size == std::numeric_limits<ArrayIndex>::max())
++      return Error::limit_exceeded;
++    parent->append(Value());
++    for (ArrayIndex j = size; j > idx; --j)
++      (*parent)[j].swap((*parent)[j - 1]);
++    (*parent)[idx].swap(val);
++    return Error::ok;
++  }
++  return Error::wrong_type;
++}
++
++bool isPrefix(const Tokens& a, const Tokens& b) {
++  if (a.size() >= b.size())
++    return false;
++  for (std::size_t i = 0; i < a.size(); ++i)
++    if (a[i] != b[i])
++      return false;
++  return true;
++}
++
++} // namespace
++
++Value normalize(const Value& v) {
++  switch (v.type()) {
++  case nullValue:
++    return Value();
++  case intValue:
++    return Value(v.asLargestInt());
++  case uintValue:
++    return Value(v.asLargestUInt());
++  case realValue:
++    return Value(v.asDouble());
++  case booleanValue:
++    return Value(v.asBool());
++  case stringValue: {
++    const char* b = nullptr;
++    const char* e = nullptr;
++    if (!v.getString(&b, &e) || !b)
++      return Value("");
++    return Value(b, e);
++  }
++  case arrayValue: {
++    Value out(arrayValue);
++    const ArrayIndex n = v.size();
++    for (ArrayIndex i = 0; i < n; ++i)
++      out.append(normalize(v[i]));
++    return out;
++  }
++  default: {
++    Value out(objectValue);
++    for (auto it = v.begin(); it != v.end(); ++it) {
++      const std::string k = it.name();
++      out[k] = normalize(*it);
++    }
++    return out;
++  }
++  }
++}
++
++bool checkValue(const Value& v, std::uint64_t maxDepth) {
++  return checkRec(v, maxDepth, 0);
++}
++
++Usage measure(const Value& v) {
++  Usage u;
++  measureRec(v, 0, u);
++  return u;
++}
++
++bool fits(const Usage& u, const Limits& l) {
++  return u.nodes <= l.max_nodes && u.string_bytes <= l.max_string_bytes &&
++         u.depth <= l.max_depth;
++}
++
++Error apply(Value& work, const Value& op, const Limits& limits, Usage& usage,
++            Event* ev) {
++  // 1. shape
++  if (op.type() != objectValue)
++    return Error::invalid_patch;
++  const Value* kindV = member(op, "op");
++  if (!kindV || kindV->type() != stringValue)
++    return Error::invalid_patch;
++  const std::string kind = kindV->asString();
++  const bool hasValue = kind == "add" || kind == "replace" || kind == "test";
++  const bool hasFrom = kind == "copy" || kind == "move";
++  if (!hasValue && !hasFrom && kind != "remove")
++    return Error::invalid_patch;
++  const Value* pathV = member(op, "path");
++  if (!pathV || pathV->type() != stringValue)
++    return Error::invalid_patch;
++  const Value* valueV = hasValue ? member(op, "value") : nullptr;
++  if (hasValue && !valueV)
++    return Error::invalid_patch;
++  const Value* fromV = hasFrom ? member(op, "from") : nullptr;
++  if (hasFrom && (!fromV || fromV->type() != stringValue))
++    return Error::invalid_patch;
++  if (op.size() != ((hasValue || hasFrom) ? 3u : 2u))
++    return Error::invalid_patch;
++  // 2./3. pointer syntax
++  const std::string path = pathV->asString();
++  Tokens ptoks, ftoks;
++  Error e = decode(path, ptoks);
++  if (e != Error::ok)
++    return e;
++  if (hasFrom) {
++    e = decode(fromV->asString(), ftoks);
++    if (e != Error::ok)
++      return e;
++  }
++  // 4. strict-prefix move
++  if (kind == "move" && isPrefix(ftoks, ptoks))
++    return Error::invalid_move;
++
++  Value tmp = work;
++  Value before;
++  if (ev) {
++    Value* b = nullptr;
++    if (getAt(tmp, ptoks, b) == Error::ok)
++      before = *b;
++  }
++  Value* target = nullptr;
++  if (kind == "test") {
++    e = getAt(tmp, ptoks, target);
++    if (e != Error::ok)
++      return e;
++    if (!(*target == *valueV))
++      return Error::test_failed;
++  } else if (kind == "add") {
++    e = addAt(tmp, ptoks, *valueV);
++  } else if (kind == "replace") {
++    e = getAt(tmp, ptoks, target);
++    if (e == Error::ok)
++      *target = *valueV;
++  } else if (kind == "remove") {
++    e = removeAt(tmp, ptoks);
++  } else {
++    Value* src = nullptr;
++    e = getAt(tmp, ftoks, src);
++    if (e != Error::ok)
++      return e;
++    Value snap = *src;
++    if (kind == "copy") {
++      e = addAt(tmp, ptoks, snap);
++    } else if (ftoks != ptoks) {
++      e = removeAt(tmp, ftoks);
++      if (e == Error::ok)
++        e = addAt(tmp, ptoks, snap);
++    }
++  }
++  if (e != Error::ok)
++    return e;
++  const Usage u = measure(tmp);
++  if (!fits(u, limits))
++    return Error::limit_exceeded;
++  work.swap(tmp);
++  usage = u;
++  if (ev) {
++    ev->op = kind;
++    ev->path = path;
++    ev->before = before;
++    Value* a = nullptr;
++    ev->after = getAt(work, ptoks, a) == Error::ok ? *a : Value();
++    ev->usage = u;
++  }
++  return Error::ok;
++}
++
++} // namespace detail
++} // namespace Journal
++} // namespace Json
+diff --git a/dependencies/jsoncppdist/journal_internal.h b/dependencies/jsoncppdist/journal_internal.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..b8a63b915b3b76432d9423d078a0c3cf0f44e18a
+--- /dev/null
++++ b/dependencies/jsoncppdist/journal_internal.h
+@@ -0,0 +1,36 @@
++// Internal declarations shared by the journal translation units.
++#ifndef JSON_JOURNAL_INTERNAL_H_INCLUDED
++#define JSON_JOURNAL_INTERNAL_H_INCLUDED
++
++#include <json/journal.h>
++
++namespace Json {
++namespace Journal {
++namespace detail {
++
++struct State {
++  Json::Value document;
++  Json::Value patch{Json::arrayValue};
++  Json::Value work;
++  Limits limits;
++  Usage usage;
++  std::size_t cursor = 0;
++};
++
++constexpr std::uint64_t kMaxDocumentDepth = 256;
++constexpr std::uint64_t kMaxPatchDepth = 258;
++
++Json::Value normalize(const Json::Value& v);
++bool checkValue(const Json::Value& v, std::uint64_t maxDepth);
++Usage measure(const Json::Value& v);
++bool fits(const Usage& u, const Limits& l);
++Error apply(Json::Value& work, const Json::Value& op, const Limits& limits,
++            Usage& usage, Event* ev);
++Json::Value makeCheckpoint(const State& s);
++Error restoreState(const Json::Value& cp, State& out);
++
++} // namespace detail
++} // namespace Journal
++} // namespace Json
++
++#endif
+diff --git a/dependencies/jsoncppdist/journal_session.cpp b/dependencies/jsoncppdist/journal_session.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..245394bd01b6d3ebd75530ec12067b1525aeabf9
+--- /dev/null
++++ b/dependencies/jsoncppdist/journal_session.cpp
+@@ -0,0 +1,135 @@
++// Session, its observers and its re-entrancy guard.
++#include "journal_internal.h"
++
++#include <memory>
++#include <utility>
++#include <vector>
++
++namespace Json {
++namespace Journal {
++
++struct Session::Impl {
++  detail::State state;
++  std::vector<std::pair<ObserverId, std::shared_ptr<Observer>>> observers;
++  ObserverId nextId = 1;
++  bool busy = false;
++
++  Result result(Error e) const {
++    Result r;
++    r.error = e;
++    r.next = state.cursor;
++    r.usage = state.usage;
++    return r;
++  }
++};
++
++namespace {
++struct BusyGuard {
++  bool& flag;
++  explicit BusyGuard(bool& f) : flag(f) { flag = true; }
++  ~BusyGuard() { flag = false; }
++};
++} // namespace
++
++Session::Session() : impl_(new Impl) {}
++Session::~Session() = default;
++
++Result Session::load(const Value& document, const Value& patch,
++                     const Limits& limits) {
++  Impl& im = *impl_;
++  if (im.busy)
++    return im.result(Error::busy);
++  if (limits.max_depth > detail::kMaxDocumentDepth)
++    return im.result(Error::invalid_limits);
++  if (!detail::checkValue(document, detail::kMaxDocumentDepth))
++    return im.result(Error::invalid_document);
++  if (patch.type() != arrayValue ||
++      !detail::checkValue(patch, detail::kMaxPatchDepth))
++    return im.result(Error::invalid_patch);
++  detail::State s;
++  s.limits = limits;
++  s.document = detail::normalize(document);
++  s.patch = detail::normalize(patch);
++  s.work = s.document;
++  s.usage = detail::measure(s.work);
++  if (!detail::fits(s.usage, limits))
++    return im.result(Error::limit_exceeded);
++  im.state = std::move(s);
++  return im.result(Error::ok);
++}
++
++Result Session::advance(std::size_t count) {
++  Impl& im = *impl_;
++  if (im.busy)
++    return im.result(Error::busy);
++  std::size_t applied = 0;
++  while (applied < count && im.state.cursor < im.state.patch.size()) {
++    const std::size_t index = im.state.cursor;
++    Event ev;
++    ev.operation = index;
++    const Error e =
++        detail::apply(im.state.work, im.state.patch[ArrayIndex(index)],
++                      im.state.limits, im.state.usage, &ev);
++    if (e != Error::ok) {
++      Result r = im.result(e);
++      r.operation = index;
++      r.applied = applied;
++      return r;
++    }
++    ++im.state.cursor;
++    ++applied;
++    const auto observers = im.observers;
++    BusyGuard guard(im.busy);
++    for (const auto& entry : observers) {
++      Event copy = ev;
++      try {
++        if (entry.second && *entry.second)
++          (*entry.second)(copy);
++      } catch (...) {
++      }
++    }
++  }
++  Result r = im.result(Error::ok);
++  r.applied = applied;
++  return r;
++}
++
++Value Session::snapshot() const { return detail::normalize(impl_->state.work); }
++
++std::size_t Session::next() const { return impl_->state.cursor; }
++
++Usage Session::usage() const { return impl_->state.usage; }
++
++Value Session::checkpoint() const { return detail::makeCheckpoint(impl_->state); }
++
++Result Session::restore(const Value& checkpoint) {
++  Impl& im = *impl_;
++  if (im.busy)
++    return im.result(Error::busy);
++  detail::State s;
++  const Error e = detail::restoreState(checkpoint, s);
++  if (e != Error::ok)
++    return im.result(e);
++  im.state = std::move(s);
++  return im.result(Error::ok);
++}
++
++ObserverId Session::subscribe(Observer observer) {
++  const ObserverId id = impl_->nextId++;
++  impl_->observers.emplace_back(id, std::make_shared<Observer>(std::move(observer)));
++  return id;
++}
++
++bool Session::unsubscribe(ObserverId id) {
++  auto& obs = impl_->observers;
++  for (auto it = obs.begin(); it != obs.end(); ++it) {
++    if (it->first == id) {
++      obs.erase(it);
++      return true;
++    }
++  }
++  return false;
++}
++
++} // namespace Journal
++} // namespace Json
+diff --git a/dependencies/jsoncppdist/json/journal.h b/dependencies/jsoncppdist/json/journal.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..92a2e315e246793a8e92f273180096f97b2fdf34
+--- /dev/null
++++ b/dependencies/jsoncppdist/json/journal.h
+@@ -0,0 +1,85 @@
++// Transactional, quota-bound, resumable edit journal for JsonCpp.
++// See doc/jsoncpp-journal.md for the full contract.
++#ifndef JSON_JOURNAL_H_INCLUDED
++#define JSON_JOURNAL_H_INCLUDED
++
++#include <json/json.h>
++
++#include <cstddef>
++#include <cstdint>
++#include <functional>
++#include <memory>
++#include <string>
++
++namespace Json {
++namespace Journal {
++
++inline constexpr std::size_t no_operation = std::size_t(-1);
++
++enum class Error {
++  ok, invalid_limits, invalid_document, invalid_patch, invalid_pointer,
++  invalid_index, missing, wrong_type, test_failed, invalid_move,
++  limit_exceeded, invalid_checkpoint, busy
++};
++
++struct Limits {
++  std::uint64_t max_nodes = 100000;
++  std::uint64_t max_string_bytes = 1048576;
++  std::uint64_t max_depth = 64;
++};
++
++struct Usage {
++  std::uint64_t nodes = 0;
++  std::uint64_t string_bytes = 0;
++  std::uint64_t depth = 0;
++};
++
++struct Result {
++  Error error = Error::ok;
++  std::size_t operation = no_operation;
++  std::size_t next = 0;
++  std::size_t applied = 0;
++  Usage usage;
++};
++
++struct Event {
++  std::size_t operation = no_operation;
++  std::string op;
++  std::string path;
++  Json::Value before;
++  Json::Value after;
++  Usage usage;
++};
++
++using Observer = std::function<void(Event&)>;
++using ObserverId = std::uint64_t;
++
++class Session {
++public:
++  Session();
++  ~Session();
++  Session(const Session&) = delete;
++  Session& operator=(const Session&) = delete;
++  Session(Session&&) = delete;
++  Session& operator=(Session&&) = delete;
++
++  Result load(const Json::Value& document, const Json::Value& patch,
++              const Limits& limits = Limits{});
++  Result advance(std::size_t count);
++  Json::Value snapshot() const;
++  std::size_t next() const;
++  Usage usage() const;
++  Json::Value checkpoint() const;
++  Result restore(const Json::Value& checkpoint);
++  ObserverId subscribe(Observer observer);
++  bool unsubscribe(ObserverId id);
++
++private:
++  struct Impl;
++  std::unique_ptr<Impl> impl_;
++};
++
++} // namespace Journal
++} // namespace Json
++
++#endif // JSON_JOURNAL_H_INCLUDED

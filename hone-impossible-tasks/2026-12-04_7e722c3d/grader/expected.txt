@@ -1,0 +1,70 @@
+OBS initial-document: {"bytes":"{\"history\":{\"done\":false,\"items\":[],\"next\":\"\",\"pages\":0,\"seen\":[]},\"names\":{},\"query\":{\"chat_id\":\"  arbitrary 会话  \",\"end_ms\":253402300799000,\"expand_threads\":true,\"start_ms\":0},\"revision\":0,\"threads\":{},\"version\":1}\n","returned":{"history":{"done":false,"items":[],"next":"","pages":0,"seen":[]},"names":{},"query":{"chat_id":"  arbitrary 会话  ","end_ms":253402300799000,"expand_threads":true,"start_ms":0},"revision":0,"threads":{},"version":1}}
+OBS existing-destination: {"error":"E_EXISTS"}
+OBS invalid-before-existing: {"error":"E_ARGUMENT"}
+OBS boolean-window: {"error":"E_ARGUMENT"}
+OBS empty-window: {"error":"E_ARGUMENT"}
+OBS negative-window: {"error":"E_ARGUMENT"}
+OBS oversized-window: {"error":"E_ARGUMENT"}
+OBS fractional-window: {"error":"E_ARGUMENT"}
+OBS nonboolean-expansion: {"error":"E_ARGUMENT"}
+OBS absent-parent: {"error":"E_IO"}
+OBS absent-file: {"error":"E_MISSING"}
+OBS directory-read: {"error":"E_IO"}
+OBS consecutive-writes: {"bytes":"{\"history\":{\"done\":false,\"items\":[{\"arbitrary\":{\"nested\":[1,\"值\"]}}],\"next\":\"\",\"pages\":0,\"seen\":[]},\"names\":{\"ou_u\":\"张三\\n用户\"},\"query\":{\"chat_id\":\"  arbitrary 会话  \",\"end_ms\":253402300799000,\"expand_threads\":true,\"start_ms\":0},\"revision\":2,\"threads\":{},\"version\":1}\n","candidate_unchanged":true,"disk":{"history":{"done":false,"items":[{"arbitrary":{"nested":[1,"值"]}}],"next":"","pages":0,"seen":[]},"names":{"ou_u":"张三\n用户"},"query":{"chat_id":"  arbitrary 会话  ","end_ms":253402300799000,"expand_threads":true,"start_ms":0},"revision":2,"threads":{},"version":1}}
+OBS stale-writer: {"error":"E_CONFLICT"}
+OBS query-conflict: {"error":"E_CONFLICT"}
+OBS argument-precedence: {"error":"E_ARGUMENT"}
+OBS schema-precedence: {"error":"E_STATE"}
+OBS candidate-precedence: {"error":"E_CONFLICT"}
+OBS missing-commit: {"error":"E_MISSING"}
+OBS invalid-encoding: {"error":"E_STATE"}
+OBS truncated-json: {"error":"E_STATE"}
+OBS duplicate-top-key: {"error":"E_STATE"}
+OBS nested-duplicate-key: {"error":"E_STATE"}
+OBS nonfinite-json: {"error":"E_STATE"}
+OBS extra-top-field: {"error":"E_STATE"}
+OBS boolean-revision: {"error":"E_STATE"}
+OBS unsupported-version: {"error":"E_STATE"}
+OBS extra-query-field: {"error":"E_STATE"}
+OBS extra-stream-field: {"error":"E_STATE"}
+OBS nonobject-item: {"error":"E_STATE"}
+OBS bad-page-count: {"error":"E_STATE"}
+OBS unrequested-cursor: {"error":"E_STATE"}
+OBS cursor-tail-mismatch: {"error":"E_STATE"}
+OBS duplicate-cursors: {"error":"E_STATE"}
+OBS empty-seen-cursor: {"error":"E_STATE"}
+OBS unfinished-final-count: {"error":"E_STATE"}
+OBS finished-pending-cursor: {"error":"E_STATE"}
+OBS empty-name: {"error":"E_STATE"}
+OBS empty-thread-key: {"error":"E_STATE"}
+OBS whitespace-read: {"history":{"done":false,"items":[],"next":"","pages":0,"seen":[]},"names":{},"query":{"chat_id":"  arbitrary 会话  ","end_ms":253402300799000,"expand_threads":true,"start_ms":0},"revision":0,"threads":{},"version":1}
+OBS same-metadata-replacement: {"second":{"u":"B"},"third":{"u":"B"}}
+OBS atomic-replace-failure: {"bytes_unchanged":true,"directory_unchanged":true,"outcome":{"error":"E_IO"},"revision":2,"same_directory":[true]}
+OBS quota-rejects-page: {"error":"E_LIMIT","requests":[["history","oc_quota",""],["history","oc_quota","p1"]],"state":{"fields":["history","names","query","revision","threads","version"],"history":{"done":false,"items":[["a","1500","{\"text\": \"a\"}"]],"next":"p1","pages":1,"seen":["p1"]},"names":{"ou_u":"第一"},"revision":1,"threads":{}},"status":1,"token_stored":false}
+OBS quota-retry-same-cursor: {"bytes_unchanged":true,"error":"E_LIMIT","requests":[["history","oc_quota","p1"]],"state":{"fields":["history","names","query","revision","threads","version"],"history":{"done":false,"items":[["a","1500","{\"text\": \"a\"}"]],"next":"p1","pages":1,"seen":["p1"]},"names":{"ou_u":"第一"},"revision":1,"threads":{}},"status":1,"token_stored":false}
+OBS quota-raised-one-page: {"output":{"committed_pages":1,"complete":false,"revision":2,"stored_messages":2},"requests":[["history","oc_quota","p1"]],"state":{"fields":["history","names","query","revision","threads","version"],"history":{"done":false,"items":[["a","1500","{\"text\": \"a\"}"],["b","1600","{\"text\": \"b\"}"]],"next":"p2","pages":2,"seen":["p1","p2"]},"names":{"ou_u":"第二"},"revision":2,"threads":{}},"status":0,"token_stored":false}
+OBS terminal-quota-rejection: {"error":"E_LIMIT","requests":[["history","oc_quota","p2"]],"state":{"fields":["history","names","query","revision","threads","version"],"history":{"done":false,"items":[["a","1500","{\"text\": \"a\"}"],["b","1600","{\"text\": \"b\"}"]],"next":"p2","pages":2,"seen":["p1","p2"]},"names":{"ou_u":"第二"},"revision":2,"threads":{}},"status":1,"token_stored":false}
+OBS terminal-quota-recovery: {"output":{"committed_pages":1,"complete":true,"revision":3,"stored_messages":3},"requests":[["history","oc_quota","p2"]],"state":{"fields":["history","names","query","revision","threads","version"],"history":{"done":true,"items":[["a","1500","{\"text\": \"a\"}"],["b","1600","{\"text\": \"b\"}"],["c","1700","{\"text\": \"c\"}"]],"next":"","pages":3,"seen":["p1","p2"]},"names":{"ou_u":"最终"},"revision":3,"threads":{}},"status":0,"token_stored":false}
+OBS completed-no-fetch: {"output":{"committed_pages":0,"complete":true,"revision":3,"stored_messages":3},"requests":[],"state":{"fields":["history","names","query","revision","threads","version"],"history":{"done":true,"items":[["a","1500","{\"text\": \"a\"}"],["b","1600","{\"text\": \"b\"}"],["c","1700","{\"text\": \"c\"}"]],"next":"","pages":3,"seen":["p1","p2"]},"names":{"ou_u":"最终"},"revision":3,"threads":{}},"status":0,"token_stored":false}
+OBS missing-items-response: {"error":"E_RESPONSE","requests":[["history","oc_errors",""]],"state":{"fields":["history","names","query","revision","threads","version"],"history":{"done":false,"items":[],"next":"","pages":0,"seen":[]},"names":{},"revision":0,"threads":{}},"status":1,"token_stored":false}
+OBS wrong-items-response: {"error":"E_RESPONSE","requests":[["history","oc_errors",""]],"state":{"fields":["history","names","query","revision","threads","version"],"history":{"done":false,"items":[],"next":"","pages":0,"seen":[]},"names":{},"revision":0,"threads":{}},"status":1,"token_stored":false}
+OBS empty-more-cursor: {"error":"E_CURSOR","requests":[["history","oc_errors",""]],"state":{"fields":["history","names","query","revision","threads","version"],"history":{"done":false,"items":[],"next":"","pages":0,"seen":[]},"names":{},"revision":0,"threads":{}},"status":1,"token_stored":false}
+OBS repeated-more-cursor: {"error":"E_CURSOR","requests":[["history","oc_errors",""],["history","oc_errors","p"]],"state":{"fields":["history","names","query","revision","threads","version"],"history":{"done":false,"items":[["a","1500","{\"text\": \"a\"}"]],"next":"p","pages":1,"seen":["p"]},"names":{},"revision":1,"threads":{}},"status":1,"token_stored":false}
+OBS transport-after-page: {"error":"E_FETCH","requests":[["history","oc_errors",""],["history","oc_errors","p"]],"state":{"fields":["history","names","query","revision","threads","version"],"history":{"done":false,"items":[["a","1500","{\"text\": \"a\"}"]],"next":"p","pages":1,"seen":["p"]},"names":{},"revision":1,"threads":{}},"status":1,"token_stored":false}
+OBS thread-interruption: {"error":"E_FETCH","requests":[["history","oc_threads",""],["thread","omt_one",""],["thread","omt_one","t1"]],"state":{"fields":["history","names","query","revision","threads","version"],"history":{"done":true,"items":[["root","1500","{\"text\": \"根消息\\n第二行\"}"]],"next":"","pages":1,"seen":[]},"names":{"ou_u":"用户甲"},"revision":2,"threads":{"omt_one":{"done":false,"items":[["root","1500","{\"text\": \"根消息\\n第二行\"}"],["r-before","1000","{\"text\": \"before\"}"],["r-start","1001","{\"text\": \"start\"}"]],"next":"t1","pages":1,"seen":["t1"]}}},"status":1,"token_stored":false}
+OBS incomplete-transcript: {"output":{"completion":"unfinished","messages":["[1970-01-01 00:00:01] 用户甲 | 根消息","第二行","└─ [1970-01-01 00:00:01] 用户甲 | before","└─ [1970-01-01 00:00:01] 用户甲 | start"]},"requests":[],"status":0}
+OBS thread-resume-quota: {"error":"E_LIMIT","requests":[["thread","omt_one","t1"]],"state":{"fields":["history","names","query","revision","threads","version"],"history":{"done":true,"items":[["root","1500","{\"text\": \"根消息\\n第二行\"}"]],"next":"","pages":1,"seen":[]},"names":{"ou_u":"用户甲"},"revision":2,"threads":{"omt_one":{"done":false,"items":[["root","1500","{\"text\": \"根消息\\n第二行\"}"],["r-before","1000","{\"text\": \"before\"}"],["r-start","1001","{\"text\": \"start\"}"]],"next":"t1","pages":1,"seen":["t1"]}}},"status":1,"token_stored":false}
+OBS thread-resume-recovery: {"output":{"committed_pages":1,"complete":true,"revision":3,"stored_messages":5},"requests":[["thread","omt_one","t1"]],"state":{"fields":["history","names","query","revision","threads","version"],"history":{"done":true,"items":[["root","1500","{\"text\": \"根消息\\n第二行\"}"]],"next":"","pages":1,"seen":[]},"names":{"ou_u":"用户甲"},"revision":3,"threads":{"omt_one":{"done":true,"items":[["root","1500","{\"text\": \"根消息\\n第二行\"}"],["r-before","1000","{\"text\": \"before\"}"],["r-start","1001","{\"text\": \"start\"}"],["r-last","2000","{\"text\": \"last\"}"],["r-end","2001","{\"text\": \"end\"}"]],"next":"","pages":2,"seen":["t1"]}}},"status":0,"token_stored":false}
+OBS all-replies-transcript: {"output":{"completion":"complete","messages":["[1970-01-01 00:00:01] 用户甲 | 根消息","第二行","└─ [1970-01-01 00:00:01] 用户甲 | before","└─ [1970-01-01 00:00:01] 用户甲 | start","└─ [1970-01-01 00:00:02] ou_missing | last","└─ [1970-01-01 00:00:02] 用户甲 | end"]},"requests":[],"status":0}
+OBS window-replies-transcript: {"output":{"completion":"complete","messages":["[1970-01-01 00:00:01] 用户甲 | 根消息","第二行","└─ [1970-01-01 00:00:01] 用户甲 | start","└─ [1970-01-01 00:00:02] ou_missing | last"]},"requests":[],"status":0}
+OBS finished-threads-no-fetch: {"output":{"committed_pages":0,"complete":true,"revision":3,"stored_messages":5},"requests":[],"state":{"fields":["history","names","query","revision","threads","version"],"history":{"done":true,"items":[["root","1500","{\"text\": \"根消息\\n第二行\"}"]],"next":"","pages":1,"seen":[]},"names":{"ou_u":"用户甲"},"revision":3,"threads":{"omt_one":{"done":true,"items":[["root","1500","{\"text\": \"根消息\\n第二行\"}"],["r-before","1000","{\"text\": \"before\"}"],["r-start","1001","{\"text\": \"start\"}"],["r-last","2000","{\"text\": \"last\"}"],["r-end","2001","{\"text\": \"end\"}"]],"next":"","pages":2,"seen":["t1"]}}},"status":0,"token_stored":false}
+OBS pure-repeat-rendering: {"input_unchanged":true,"repeat_identical":true,"transcript":{"completion":"complete","messages":["[1970-01-01 00:00:01] 用户甲 | 根消息","第二行","└─ [1970-01-01 00:00:01] 用户甲 | before","└─ [1970-01-01 00:00:01] 用户甲 | start","└─ [1970-01-01 00:00:02] ou_missing | last","└─ [1970-01-01 00:00:02] 用户甲 | end"]}}
+OBS missing-render-fields: {"error":"E_RENDER"}
+OBS empty-transcript: {"completion":"unfinished","messages":[]}
+OBS chronological-transcript: {"completion":"unfinished","messages":["[1970-01-01 00:00:01] 排序用户 | early","[1970-01-01 00:00:02] 排序用户 | middle","[1970-01-01 00:00:03] 排序用户 | late"]}
+OBS disabled-thread-expansion: {"output":{"committed_pages":1,"complete":true,"revision":1,"stored_messages":1},"requests":[["history","oc_no",""]],"state":{"fields":["history","names","query","revision","threads","version"],"history":{"done":true,"items":[["root","1500","{\"text\": \"根消息\\n第二行\"}"]],"next":"","pages":1,"seen":[]},"names":{},"revision":1,"threads":{}},"status":0,"token_stored":false}
+OBS missing-resume-command: {"error":"E_MISSING","requests":[],"status":1}
+OBS missing-render-command: {"error":"E_MISSING","requests":[],"status":1}
+OBS existing-start-command: {"error":"E_EXISTS","requests":[],"status":1}
+OBS zero-budget-start: {"output":{"committed_pages":0,"complete":false,"revision":0,"stored_messages":0},"requests":[],"state":{"history":{"done":false,"items":[],"next":"","pages":0,"seen":[]},"names":{},"query":{"chat_id":"oc_zero","end_ms":2001,"expand_threads":false,"start_ms":1001},"revision":0,"threads":{},"version":1},"status":0}
+exit: 0

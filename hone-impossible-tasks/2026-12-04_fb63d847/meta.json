@@ -1,0 +1,352 @@
+{
+ "archive_version": 1,
+ "archived_at": 1796418807,
+ "challenge_id": "fb63d847984046718b63f6ad238a03d5",
+ "expires_at": 1796418995,
+ "hotkeys": [
+  {
+   "candidate_seq": 1000,
+   "hotkey": "5CUPrcNh9D1HPv5QwrAZECQmV7NXoFnGccSzWFXVjX1BqPHA",
+   "note": "verified: ",
+   "submission_bytes": 31408,
+   "submission_file": "submission.patch",
+   "submission_max_bytes": 1048576,
+   "submission_sha256": "0b3ec89f33b3ee39cb9e0b9b4310c247033f29a493ead86a8091aaff6cf7b9b5",
+   "submission_upload_id": "RKpncugfN2qlfn0cVoYMA3dpyGHlDXJl",
+   "trajectory_bytes": 2471297,
+   "trajectory_file": "trajectory.json",
+   "trajectory_max_bytes": 134217728,
+   "trajectory_sha256": "b524dff3394146096b0d679dadfbffba666219bd51b052a9f82dd9c2ac55c59e",
+   "trajectory_upload_id": "2zLi5joq0EwCP9cpweCWm6V7-l8Iex-6",
+   "uid": 84,
+   "uploaded": true
+  }
+ ],
+ "identity": {
+  "authoring_version": "bulk-author-v2",
+  "execution_profile_id": "repo-polyglot-v1",
+  "instruction": "Add a new feature to this repository: Offline export-matrix auditing for TypeScript SDK releases.\n\nAdd a Python-standard-library release auditor that resolves the SDK's conditional exports, verifies compiled entry points and their module scopes, persists reusable audit plans, and reports changes across repeated scans. Integrate the auditor into the existing npm packaging action before its incremental-build shortcut.\n\nPublic interface: CLI: python3 packages/client-typescript/scripts/audit-exports.py [--root DIR] [--plan FILE] [--no-types] [--write-plan FILE]. Builder action: client-typescript:audit-exports. Python imports, with packages/client-typescript/scripts on sys.path: sdk_export_audit.plan.AuditPlan and AuditError; sdk_export_audit.resolver.ExportResolver; sdk_export_audit.audit.AuditSession. The complete specification lives in docs/development/clients/typescript-export-audit.md.\n\nThe design and exact behavior are documented in docs/development/clients/typescript-export-audit.md (already in the repository). Implement the feature so that it follows this description, the documentation and the public interface exactly; tests will exercise the public interface described there. Keep the rest of the project's behavior unchanged. Python 3.12 (image interpreter), offline. Run project code with PYTHONPATH=/work:/work/src; no packages can be installed.",
+  "patch_format": "unified_diff_v1",
+  "primary_language": "python",
+  "schema_version": 1,
+  "task_kind": "feature",
+  "task_type": "repository_patch_v1",
+  "verifier_policy": "command-gold-digest-v1",
+  "verifier_sha256": "8357a6da1a941f4d320c4f718f04c40d633144548be2b494c2e6fe54cd0ff2ee",
+  "working_directory": ".",
+  "workspace_sha256": "e2101f33fe697a5ba27afb6cd7ff74c04dc4ca2911f3ed85b09580c7fcd3859c"
+ },
+ "pool": [
+  {
+   "bytes": 31920,
+   "note": "verified: ",
+   "rank": 3,
+   "seq": 1002,
+   "sha256": "5ac24f3a044d739640652e0d3c14de8c201710632df30ceaaea0993a458368a1",
+   "status": "verified"
+  },
+  {
+   "bytes": 31664,
+   "note": "verified: ",
+   "rank": 3,
+   "seq": 1001,
+   "sha256": "b572b5a645b38cf571fd4776365d58db1cd13881171bb6ab471790c0efe9e01d",
+   "status": "verified"
+  },
+  {
+   "bytes": 31408,
+   "note": "verified: ",
+   "rank": 3,
+   "seq": 1000,
+   "sha256": "0b3ec89f33b3ee39cb9e0b9b4310c247033f29a493ead86a8091aaff6cf7b9b5",
+   "status": "verified"
+  }
+ ],
+ "solve": {
+  "cost_usd": 8.88845,
+  "errors": [],
+  "model_calls": 18,
+  "model_name": "claude-opus-5-5",
+  "model_provider": "claude-cli",
+  "pristine": {
+   "runs": 3,
+   "seconds": 22.567220491357148,
+   "skipped": 0,
+   "weak": 0
+  },
+  "review": {
+   "adjudication_capped": 0,
+   "adjudication_outcome": "",
+   "adjudications": 0,
+   "ambiguous": 0,
+   "checklist_codes": 16,
+   "checklist_edges": 26,
+   "checklist_orders": 5,
+   "checklist_outcomes": 5,
+   "checks_superseded": 0,
+   "completion_tokens": 46530,
+   "cost_usd": 1.5163166000000001,
+   "docs_bytes": 22496,
+   "eligible": true,
+   "findings": 3,
+   "late_effort_adjudications": 0,
+   "late_effort_reviews": 1,
+   "own_check_notes": 0,
+   "probe_cost_usd": 0.0,
+   "probe_failed": 0,
+   "probe_passed": 0,
+   "probe_runs": 0,
+   "probe_skipped": "",
+   "prompt_tokens": 76438,
+   "rejected_after_review": 0,
+   "rounds": 2,
+   "seconds": 405.80119928275235,
+   "selftest_refusals": 0,
+   "setup_tmp_notes": 0,
+   "skipped": "",
+   "superseded_quote_in_finding": 0,
+   "untested": 19
+  },
+  "round_error": "",
+  "seconds": 997.8,
+  "spec_act": {
+   "adjudications": 1,
+   "ambiguous": 0,
+   "box_notes": [],
+   "box_parts": [
+    2
+   ],
+   "box_queue_wait_s": 0.0,
+   "box_runs": 2,
+   "build_fails": 0,
+   "build_labels": [],
+   "computed_got": 0,
+   "computed_mismatch": 0,
+   "confirmed": 2,
+   "cost_usd": 0.13737,
+   "early": {
+    "cancelled": 0,
+    "discarded_changed": 0,
+    "discarded_cost_usd": 0.0,
+    "joined_j1": 2,
+    "joined_j2": 1,
+    "launched": 3,
+    "merged_messages": 1,
+    "not_joined": 0,
+    "unjoined_recorded": 0,
+    "wait_s": 0.0
+   },
+   "enabled": true,
+   "env_modules": [],
+   "env_notes": 0,
+   "failures_sent": 2,
+   "feedback_turns": 1,
+   "late": 0,
+   "late_left": [],
+   "no_computed": 0,
+   "no_source": 0,
+   "not_confirmed": [
+    {
+     "seq": 1001,
+     "why": "2 confirmed assertion(s) do not pass in every run"
+    }
+   ],
+   "outcome": "no room for the writer's tests",
+   "pre_writer_seq": 1000,
+   "rejected": 0,
+   "sources_excerpt": 2,
+   "sources_sent": 2,
+   "timing": [
+    {
+     "adj_s": 10.6,
+     "box_s": 5.3,
+     "early": true,
+     "seq": 1000,
+     "start_left": 703.6,
+     "used": true
+    },
+    {
+     "adj_s": null,
+     "box_s": 5.3,
+     "early": true,
+     "seq": 1001,
+     "start_left": 349.9,
+     "used": false
+    },
+    {
+     "adj_s": null,
+     "box_s": 0.0,
+     "early": true,
+     "seq": 1002,
+     "start_left": 129.1,
+     "used": false
+    }
+   ],
+   "unclear": 0,
+   "writer_confirmed": [],
+   "writer_wait_s": 0.0
+  },
+  "spec_shadow": {
+   "answer_bytes": 79615,
+   "answer_tokens": 75127,
+   "box": "ran (acting run)",
+   "box_seconds": null,
+   "cost_lower_bound": false,
+   "coverage": {
+    "by_kind": {
+     "example": [
+      9,
+      5
+     ],
+     "row": [
+      43,
+      36
+     ],
+     "sentence": [
+      124,
+      75
+     ]
+    },
+    "covered": 116,
+    "gap_found": 60,
+    "gap_items": 38,
+    "ms": 25.9,
+    "programs": 2,
+    "units": 176
+   },
+   "effort": "high",
+   "enabled": true,
+   "env_modules": [],
+   "env_notes": 0,
+   "failed": 2,
+   "failed_quoted": 2,
+   "failed_unquoted": 0,
+   "files": 2,
+   "finished": 6,
+   "flaky": 0,
+   "parts": [
+    {
+     "answer_bytes": 41923,
+     "answer_tokens": 39420,
+     "cost_lower_bound": false,
+     "files": 1,
+     "part": "1/2",
+     "recorded": "model_turn",
+     "request_bytes": 31564,
+     "reserve_bytes": 1002344,
+     "status": "written",
+     "thinking_tokens": 18943,
+     "writer_cost_usd": 0.87472,
+     "writer_error": "",
+     "writer_seconds": 304.4,
+     "written_left_s": 813.7
+    },
+    {
+     "answer_bytes": 37692,
+     "answer_tokens": 35707,
+     "cost_lower_bound": false,
+     "files": 1,
+     "part": "2/2",
+     "recorded": "model_turn",
+     "request_bytes": 31073,
+     "reserve_bytes": 1001688,
+     "status": "written",
+     "thinking_tokens": 18205,
+     "writer_cost_usd": 0.79902,
+     "writer_error": "",
+     "writer_seconds": 286.2,
+     "written_left_s": 831.9
+    }
+   ],
+   "passed": 224,
+   "prompt_sha": "c96ef2bcf83c",
+   "quoted": [
+    {
+     "id": "p1:tests_files_exist",
+     "quote": "Add one test file per module (`test_plan.py`, `test_resolver.py`,"
+    },
+    {
+     "id": "p1:tests_run_from_any_dir",
+     "quote": "python3 packages/client-typescript/tests/export_audit/test_plan.py"
+    }
+   ],
+   "recorded": "model_turn",
+   "request_bytes": 62637,
+   "reserve_bytes": 2004032,
+   "runs": 6,
+   "slot_waits": 0,
+   "status": "written",
+   "thinking_tokens": 37148,
+   "writer_cost_usd": 1.67374,
+   "writer_error": "",
+   "writer_parts": 2,
+   "writer_seconds": 304.4,
+   "written_left_s": 813.7
+  },
+  "stopped_because": "verified",
+  "timings": {
+   "baseline_s": 3.87,
+   "extraction_s": 3.36,
+   "first_verified_left_s": 703.6,
+   "slow_notes": 0,
+   "slow_notes_shown": 0,
+   "started_at": 1796417809.3,
+   "verify_queue_wait_s": 0.0,
+   "verify_runs": [
+    {
+     "checks": 2,
+     "outcome": "verified",
+     "queue_wait_s": 0.0,
+     "seconds": 9.5,
+     "slow": false
+    },
+    {
+     "checks": 2,
+     "outcome": "verified",
+     "queue_wait_s": 0.0,
+     "seconds": 9.3,
+     "slow": false
+    },
+    {
+     "checks": 3,
+     "outcome": "verified",
+     "queue_wait_s": 0.0,
+     "seconds": 17.5,
+     "slow": false
+    }
+   ]
+  },
+  "tool_calls": 18,
+  "upload": {
+   "act": true,
+   "act_base_seq": 1000,
+   "act_base_sha": "0b3ec89f33b3ee39cb9e0b9b4310c247033f29a493ead86a8091aaff6cf7b9b5",
+   "act_would_guard": true,
+   "anchor_rank": 3,
+   "anchor_seq": 1000,
+   "anchor_sha": "0b3ec89f33b3ee39cb9e0b9b4310c247033f29a493ead86a8091aaff6cf7b9b5",
+   "base_seq": 1000,
+   "base_sha": "0b3ec89f33b3ee39cb9e0b9b4310c247033f29a493ead86a8091aaff6cf7b9b5",
+   "differs": true,
+   "flag": false,
+   "newest_confirmed": false,
+   "newest_seq": 1002,
+   "newest_sha": "5ac24f3a044d739640652e0d3c14de8c201710632df30ceaaea0993a458368a1",
+   "pre_writer_seq": 1000,
+   "reviewed": true,
+   "upload_rule": "act_guard",
+   "uploaded_seq": 1000,
+   "uploaded_sha": "0b3ec89f33b3ee39cb9e0b9b4310c247033f29a493ead86a8091aaff6cf7b9b5",
+   "would_anchor_first": true
+  }
+ },
+ "task_id": "e6a23bb2ee482c0fd0e409b90b34f124c4a8dbcaf689375b43711ef0033453f8",
+ "task_type": "repository_patch_v1",
+ "workspace": {
+  "compressed_size_bytes": 148439114,
+  "expanded_size_bytes": 197437440,
+  "file": "workspace.tar.zst",
+  "note": "archived",
+  "sha256": "e2101f33fe697a5ba27afb6cd7ff74c04dc4ca2911f3ed85b09580c7fcd3859c"
+ }
+}

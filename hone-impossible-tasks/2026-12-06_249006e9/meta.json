@@ -1,0 +1,191 @@
+{
+ "archive_version": 1,
+ "archived_at": 1796595253,
+ "challenge_id": "249006e99907424087e5bcbd36b175b6",
+ "expires_at": 1796595464,
+ "hotkeys": [
+  {
+   "candidate_seq": 1000,
+   "hotkey": "5CUPrcNh9D1HPv5QwrAZECQmV7NXoFnGccSzWFXVjX1BqPHA",
+   "note": "verified: ",
+   "submission_bytes": 21964,
+   "submission_file": "submission.patch",
+   "submission_max_bytes": 1048576,
+   "submission_sha256": "735f15f0c7c6d2d37c51d36884d4f15d8043d14d0fa12465fe96520b9619b9fb",
+   "submission_upload_id": "yg_Dk-pd3RQ3iilFTc4qMwjsQEVZyR4H",
+   "trajectory_bytes": 724592,
+   "trajectory_file": "trajectory.json",
+   "trajectory_max_bytes": 134217728,
+   "trajectory_sha256": "10a10fc13abb6a36bc8195c3bc85a01b764b781b7145cfe80126c1335ad67bda",
+   "trajectory_upload_id": "WvZi7EkrvCp-b67fdEaj80Do8afQzTaM",
+   "uid": 168,
+   "uploaded": true
+  }
+ ],
+ "identity": {
+  "authoring_version": "bulk-author-v2",
+  "execution_profile_id": "repo-polyglot-v1",
+  "instruction": "Add a new feature to this repository: Resumable, transactional dependency-impact sessions.\n\nAdd a Python API for exploring the impact of changed modules on the filtered dependency graph. Sessions compute exact weighted reverse-import paths, advance deterministically in bounded steps, support atomic topology updates and independent forks, and persist active searches in validated, portable checkpoints. Integrate through DepGraph.impact_session(), using the graph's actual Source.imports relationships rather than its rendering iterator. The implementation should require approximately 800\u20131000 production lines across four files, remain below 45000 bytes of production changes, and use only the standard library.\n\nPublic interface: Export ImpactSession, ImpactError, and CheckpointError from pydeps.impact. Signatures: ImpactSession(nodes, edges, *, revision=0); read-only session.revision; session.snapshot(); session.begin(changed, *, barriers=(), max_cost=None); session.step(budget=1); session.result(); session.cancel(); session.apply(operations, *, expected_revision=None); session.fork(); session.dumps(); ImpactSession.loads(text); session.save(path); ImpactSession.load(path); session.restore(text, *, expected_revision=None). Add DepGraph.impact_session(*, costs=None). Nodes are module-name strings; edges are (importer, imported, positive_integer_cost) triples. snapshot() returns a detached graph dictionary. begin(), step(), and result() return cumulative reports containing revision, done, and settled records with module, cost, routes, and witness. Checkpoints contain versioned canonical JSON with a SHA-256 checksum and a replay-verifiable settlement prefix. docs/impact_sessions.md must fully document these interfaces and all rules in the work packages; it is the solver's sole feature specification. No CLI option is required.\n\nThe design and exact behavior are documented in docs/impact_sessions.md (already in the repository). Implement the feature so that it follows this description, the documentation and the public interface exactly; tests will exercise the public interface described there. Keep the rest of the project's behavior unchanged. Python 3.12 (image interpreter), offline. Run project code with PYTHONPATH=/work:/work/src; no packages can be installed.",
+  "patch_format": "unified_diff_v1",
+  "primary_language": "python",
+  "schema_version": 1,
+  "task_kind": "feature",
+  "task_type": "repository_patch_v1",
+  "verifier_policy": "command-gold-digest-v1",
+  "verifier_sha256": "a136252dfc3bb32ac5f311acb15b99d878834f6278752bf57610c2f9ced5285f",
+  "working_directory": ".",
+  "workspace_sha256": "86916d14e8e15e2a4811cee5776d792d2ef8471bea8603651583b78e71ffb760"
+ },
+ "pool": [
+  {
+   "bytes": 21964,
+   "note": "verified: ",
+   "rank": 3,
+   "seq": 1000,
+   "sha256": "735f15f0c7c6d2d37c51d36884d4f15d8043d14d0fa12465fe96520b9619b9fb",
+   "status": "verified"
+  }
+ ],
+ "solve": {
+  "cost_usd": 3.57316,
+  "effort_capped": {
+   "solver:high->medium": 6
+  },
+  "effort_caps": {
+   "review": "high",
+   "solver": "medium"
+  },
+  "errors": [
+   "model: transport_error  Claude CLI timed out"
+  ],
+  "model_calls": 6,
+  "model_name": "claude-opus-4-8",
+  "model_provider": "claude-cli",
+  "pristine": {
+   "runs": 1,
+   "seconds": 0.36901050084270537,
+   "skipped": 0,
+   "weak": 0
+  },
+  "review": {
+   "ambiguous": 0,
+   "completion_tokens": 0,
+   "cost_usd": 0.0,
+   "docs_bytes": 28351,
+   "eligible": true,
+   "findings": 0,
+   "late_effort_reviews": 1,
+   "own_check_notes": 1,
+   "prompt_tokens": 0,
+   "rejected_after_review": 0,
+   "report_turns": 0,
+   "rounds": 0,
+   "scan_g_errors": 0,
+   "scan_g_hard": 0,
+   "scan_g_notes": 0,
+   "scan_g_pristine": "none",
+   "seconds": 221.05569628509693,
+   "selftest_refusals": 0,
+   "setup_tmp_notes": 0,
+   "skipped": "model error (transport_error)",
+   "stop": "verified",
+   "untested": 0,
+   "v2": true
+  },
+  "round_error": "",
+  "seconds": 983.2,
+  "stopped_because": "verified",
+  "timings": {
+   "baseline_s": 0.07,
+   "extraction_s": 0.18,
+   "first_verified_left_s": 372.0,
+   "slow_notes": 0,
+   "slow_notes_shown": 0,
+   "started_at": 1796594270.5,
+   "verify_queue_wait_s": 0.0,
+   "verify_runs": [
+    {
+     "checks": 2,
+     "outcome": "fix_failed",
+     "queue_wait_s": 0.0,
+     "seconds": 1.4,
+     "slow": false
+    },
+    {
+     "checks": 2,
+     "outcome": "verified",
+     "queue_wait_s": 0.0,
+     "seconds": 1.7,
+     "slow": false
+    }
+   ]
+  },
+  "tool_calls": 13,
+  "upload": {
+   "anchor_rank": null,
+   "anchor_seq": null,
+   "anchor_sha": "",
+   "base_seq": null,
+   "base_sha": "",
+   "chosen_seq": 1000,
+   "chosen_sha": "735f15f0c7c6d2d37c51d36884d4f15d8043d14d0fa12465fe96520b9619b9fb",
+   "differs": false,
+   "newest_seq": 1000,
+   "newest_sha": "735f15f0c7c6d2d37c51d36884d4f15d8043d14d0fa12465fe96520b9619b9fb",
+   "report_turns": 0,
+   "reviewed": false,
+   "scan_g": {
+    "chosen": [
+     "pydeps/impact.py:18 G1/literal",
+     "pydeps/impact.py:20 G1/literal",
+     "pydeps/impact.py:25 G1/literal",
+     "pydeps/impact.py:33 G1/literal",
+     "pydeps/impact.py:43 G1/literal",
+     "pydeps/impact.py:55 G1/literal",
+     "pydeps/impact.py:62 G1/literal",
+     "pydeps/impact.py:84 G1/literal",
+     "pydeps/impact.py:91 G1/literal",
+     "pydeps/impact.py:105 G1/literal",
+     "pydeps/impact.py:165 G1/literal",
+     "pydeps/impact.py:169 G1/literal",
+     "pydeps/impact.py:203 G1/literal",
+     "pydeps/impact.py:207 G1/literal",
+     "pydeps/impact.py:214 G1/literal",
+     "pydeps/impact_checkpoint.py:41 G1/key",
+     "pydeps/impact_checkpoint.py:83 G1/literal",
+     "pydeps/impact_checkpoint.py:85 G1/literal",
+     "pydeps/impact_checkpoint.py:90 G1/literal",
+     "pydeps/impact_checkpoint.py:93 G1/literal",
+     "pydeps/impact_checkpoint.py:97 G1/literal",
+     "pydeps/impact_checkpoint.py:107 G1/literal",
+     "pydeps/impact_core.py:21 G1/literal",
+     "pydeps/impact_core.py:24 G1/literal",
+     "pydeps/impact_core.py:28 G1/literal",
+     "pydeps/impact_core.py:33 G1/literal",
+     "pydeps/impact_core.py:35 G1/literal",
+     "pydeps/impact_core.py:49 G1/literal",
+     "pydeps/impact_core.py:51 G1/literal",
+     "pydeps/impact_core.py:57 G1/literal",
+     "pydeps/impact_core.py:62 G1/literal",
+     "pydeps/impact_core.py:69 G1/literal",
+     "pydeps/impact_core.py:111 G1/literal",
+     "pydeps/impact_core.py:113 G1/literal"
+    ],
+    "hard_blocked": 0,
+    "pristine": "none"
+   },
+   "upload_rule": "v2_select",
+   "uploaded_seq": 1000,
+   "uploaded_sha": "735f15f0c7c6d2d37c51d36884d4f15d8043d14d0fa12465fe96520b9619b9fb"
+  }
+ },
+ "task_id": "31ac0c23fc764ebdd090b07d06f98e6f10e06a1cd5509dca48972e8a6be596bf",
+ "task_type": "repository_patch_v1",
+ "workspace": {
+  "compressed_size_bytes": 126330,
+  "expanded_size_bytes": 952320,
+  "file": "workspace.tar.zst",
+  "note": "archived",
+  "sha256": "86916d14e8e15e2a4811cee5776d792d2ef8471bea8603651583b78e71ffb760"
+ }
+}

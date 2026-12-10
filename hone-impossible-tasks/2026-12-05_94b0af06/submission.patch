@@ -1,0 +1,644 @@
+diff --git a/lib/checkpoint-outbox-runner.js b/lib/checkpoint-outbox-runner.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..857ae4cf0d5d68282e2d1537e3ec8fd091ade4f4
+--- /dev/null
++++ b/lib/checkpoint-outbox-runner.js
+@@ -0,0 +1,104 @@
++/* Copyright (c) 2024 Richard Rodger and other contributors, MIT License */
++'use strict'
++
++const State = require('./checkpoint-outbox-state')
++const { create_state, outbox_error, invalid, is_plain_object, is_int_in,
++  validate_time, clone_json, MAX_SAFE } = State
++
++function make_controller(root, options) {
++  const state = create_state(options)
++  let busy = false
++
++  function parse_drain_options(opts) {
++    if (opts === undefined) return MAX_SAFE
++    if (!is_plain_object(opts)) throw invalid('drain options must be a plain object')
++    for (const k of Object.getOwnPropertyNames(opts)) {
++      if (k !== 'limit') throw invalid('unknown drain option ' + k)
++    }
++    if (opts.limit === undefined) return MAX_SAFE
++    if (!is_int_in(opts.limit, 0, MAX_SAFE)) throw invalid('limit must be an integer 0..MAX_SAFE_INTEGER')
++    return opts.limit
++  }
++
++  function dispatch(rec, now) {
++    return new Promise(function (resolve) {
++      let done = false
++      function settle(failed, err, res) {
++        if (done) return
++        done = true
++        let out
++        if (failed) {
++          out = state.fail(rec.id, now, err)
++        } else {
++          try {
++            out = state.succeed(rec.id, now, res)
++          } catch (e) {
++            out = state.fail(rec.id, now, { code: 'outbox_bad_result', message: e.message })
++          }
++        }
++        resolve(out)
++      }
++      const msg = clone_json(rec.message)
++      msg.outbox$ = { id: rec.id, key: rec.key, attempt: rec.attempts }
++      try {
++        root.act(msg, function (err, res) {
++          if (err) settle(true, err)
++          else settle(false, null, res)
++        })
++      } catch (e) {
++        settle(true, e)
++      }
++    })
++  }
++
++  async function run(now, limit, fence) {
++    const attempted = new Set()
++    const outcomes = []
++    try {
++      while (outcomes.length < limit) {
++        const c = state.next_candidate(now, { fence: fence, attempted: attempted })
++        if (!c) break
++        attempted.add(c.id)
++        const rec = state.begin(c.id, now)
++        const out = await dispatch(rec, now)
++        outcomes.push({
++          id: out.id, key: out.key, group: out.group, attempt: out.attempts,
++          state: out.state, result: out.result, error: out.error,
++        })
++      }
++    } finally {
++      busy = false
++    }
++    return outcomes
++  }
++
++  function drain(now, opts) {
++    if (busy) return Promise.reject(outbox_error('outbox_busy', 'a drain is already active'))
++    let limit
++    try {
++      now = validate_time(now, 'now')
++      limit = parse_drain_options(opts)
++    } catch (e) {
++      return Promise.reject(e)
++    }
++    busy = true
++    const fence = state.fence()
++    return Promise.resolve().then(function () {
++      return run(now, limit, fence)
++    })
++  }
++
++  return {
++    enqueue: (spec) => state.enqueue(spec),
++    get: (id) => state.get(id),
++    list: () => state.list(),
++    cancel: (id, now) => state.cancel(id, now),
++    prune: (now) => state.prune(now),
++    snapshot: () => state.snapshot(),
++    restore: (snapshot) => state.restore(snapshot),
++    drain: drain,
++  }
++}
++
++module.exports = make_controller
++module.exports.make_controller = make_controller
+diff --git a/lib/checkpoint-outbox-state.js b/lib/checkpoint-outbox-state.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..34f78fc1b9c3f349c551f3c4685a264b1497dc37
+--- /dev/null
++++ b/lib/checkpoint-outbox-state.js
+@@ -0,0 +1,482 @@
++/* Copyright (c) 2024 Richard Rodger and other contributors, MIT License */
++'use strict'
++
++const MAX_SAFE = Number.MAX_SAFE_INTEGER
++const STATES = ['pending', 'running', 'succeeded', 'failed', 'cancelled']
++const TERMINAL = ['succeeded', 'failed', 'cancelled']
++const RECORD_FIELDS = [
++  'id', 'key', 'group', 'message', 'notBefore', 'state', 'attempts',
++  'availableAt', 'startedAt', 'finishedAt', 'result', 'error',
++]
++const SNAPSHOT_VERSION = 1
++const OPTION_FIELDS = ['capacity', 'maxAttempts', 'retryDelay', 'retention']
++const OPTION_RANGES = {
++  capacity: [1, 10000, 1000],
++  maxAttempts: [1, 32, 3],
++  retryDelay: [0, MAX_SAFE, 1000],
++  retention: [0, MAX_SAFE, 60000],
++}
++const SPEC_FIELDS = ['key', 'message', 'group', 'notBefore']
++const DRAIN_FIELDS = ['limit']
++
++function outbox_error(code, message) {
++  const err = new Error(code + ': ' + message)
++  err.code = code
++  return err
++}
++
++function invalid(message) {
++  return outbox_error('outbox_invalid', message)
++}
++
++function has_own(obj, key) {
++  return Object.prototype.hasOwnProperty.call(obj, key)
++}
++
++function is_plain_object(v) {
++  if (v === null || typeof v !== 'object' || Array.isArray(v)) return false
++  const proto = Object.getPrototypeOf(v)
++  return proto === Object.prototype || proto === null
++}
++
++function own_data(v, k) {
++  const d = Object.getOwnPropertyDescriptor(v, k)
++  if (!d || !has_own(d, 'value') || !d.enumerable) return null
++  return d
++}
++
++function set_prop(obj, key, value) {
++  Object.defineProperty(obj, key, {
++    value: value, writable: true, enumerable: true, configurable: true,
++  })
++}
++
++function clone_inner(v, stack, path) {
++  if (v === null || typeof v === 'boolean' || typeof v === 'string') return v
++  if (typeof v === 'number') {
++    if (!Number.isFinite(v)) throw invalid(path + ' is not a finite number')
++    return v === 0 ? 0 : v
++  }
++  if (typeof v !== 'object') throw invalid(path + ' is not a JSON value')
++  if (stack.indexOf(v) !== -1) throw invalid(path + ' is cyclic')
++  if (Object.getOwnPropertySymbols(v).length > 0) {
++    throw invalid(path + ' has symbol keys')
++  }
++  stack.push(v)
++  let out
++  if (Array.isArray(v)) {
++    if (Object.getPrototypeOf(v) !== Array.prototype) {
++      throw invalid(path + ' is not a plain array')
++    }
++    const names = Object.getOwnPropertyNames(v)
++    if (names.length !== v.length + 1) {
++      throw invalid(path + ' has holes or extra properties')
++    }
++    out = []
++    for (let i = 0; i < v.length; i++) {
++      const d = own_data(v, String(i))
++      if (!d) throw invalid(path + ' has an invalid element')
++      out.push(clone_inner(d.value, stack, path + '[' + i + ']'))
++    }
++  } else if (is_plain_object(v)) {
++    out = {}
++    const names = Object.getOwnPropertyNames(v)
++    for (const k of names) {
++      const d = own_data(v, k)
++      if (!d) throw invalid(path + '.' + k + ' is not an enumerable data property')
++      set_prop(out, k, clone_inner(d.value, stack, path + '.' + k))
++    }
++  } else {
++    throw invalid(path + ' is not a plain object')
++  }
++  stack.pop()
++  return out
++}
++
++function clone_json(v, path) {
++  return clone_inner(v, [], path || 'value')
++}
++
++function validate_json(v, path) {
++  return clone_json(v, path)
++}
++
++function is_json_value(v) {
++  try {
++    clone_json(v)
++    return true
++  } catch (e) {
++    return false
++  }
++}
++
++function json_equal(a, b) {
++  if (a === b) return true
++  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
++    return false
++  }
++  if (Array.isArray(a) !== Array.isArray(b)) return false
++  if (Array.isArray(a)) {
++    if (a.length !== b.length) return false
++    for (let i = 0; i < a.length; i++) if (!json_equal(a[i], b[i])) return false
++    return true
++  }
++  const ka = Object.keys(a)
++  const kb = Object.keys(b)
++  if (ka.length !== kb.length) return false
++  for (const k of ka) {
++    if (!has_own(b, k) || !json_equal(a[k], b[k])) return false
++  }
++  return true
++}
++
++function is_int_in(v, lo, hi) {
++  return typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi
++}
++
++function validate_time(v, name) {
++  if (!is_int_in(v, 0, MAX_SAFE)) throw invalid((name || 'time') + ' must be an integer 0..MAX_SAFE_INTEGER')
++  return v === 0 ? 0 : v
++}
++
++function validate_id(v, name) {
++  if (!is_int_in(v, 1, MAX_SAFE - 1)) throw invalid((name || 'id') + ' must be an integer 1..MAX_SAFE_INTEGER-1')
++  return v
++}
++
++function validate_key(v, name) {
++  if (typeof v !== 'string' || v.length < 1 || v.length > 128) {
++    throw invalid((name || 'key') + ' must be a string of 1..128 code units')
++  }
++  return v
++}
++
++function validate_message(v, path) {
++  if (!is_plain_object(v)) throw invalid(path + ' must be a plain object')
++  const msg = clone_json(v, path)
++  for (const k of Object.keys(msg)) {
++    if (k.endsWith('$')) throw invalid(path + ' key ' + k + ' must not end in $')
++  }
++  return msg
++}
++
++function validate_options(options) {
++  if (options === undefined) options = {}
++  if (!is_plain_object(options)) throw invalid('options must be a plain object')
++  for (const k of Object.keys(options)) {
++    if (OPTION_FIELDS.indexOf(k) === -1 && k !== 'onEvent') {
++      throw invalid('unknown option ' + k)
++    }
++  }
++  const out = {}
++  for (const k of OPTION_FIELDS) {
++    const r = OPTION_RANGES[k]
++    const v = options[k]
++    if (v === undefined) out[k] = r[2]
++    else if (!is_int_in(v, r[0], r[1])) throw invalid('option ' + k + ' is out of range')
++    else out[k] = v === 0 ? 0 : v
++  }
++  if (options.onEvent !== undefined && typeof options.onEvent !== 'function') {
++    throw invalid('option onEvent must be a function')
++  }
++  out.onEvent = options.onEvent
++  return out
++}
++
++function add_time(a, b) {
++  const s = a + b
++  return s > MAX_SAFE ? MAX_SAFE : s
++}
++
++function retrying_delay(retryDelay, attempts) {
++  if (retryDelay === 0) return 0
++  const d = retryDelay * Math.pow(2, Math.max(0, attempts - 1))
++  return d > MAX_SAFE ? MAX_SAFE : d
++}
++
++function normalize_error(err) {
++  if (err instanceof Error) {
++    const code = typeof err.code === 'string' && err.code.length > 0 ? err.code : 'outbox_failed'
++    let message = ''
++    try {
++      message = typeof err.message === 'string' ? err.message : err.message == null ? '' : String(err.message)
++    } catch (e) {
++      message = ''
++    }
++    return { code: code, message: message }
++  }
++  if (is_plain_object(err) && typeof err.code === 'string' && typeof err.message === 'string') {
++    return { code: err.code, message: err.message }
++  }
++  let message = ''
++  try {
++    message = String(err)
++  } catch (e) {
++    message = ''
++  }
++  return { code: 'outbox_failed', message: message }
++}
++
++module.exports = {
++  MAX_SAFE, STATES, TERMINAL, RECORD_FIELDS, SNAPSHOT_VERSION, OPTION_FIELDS,
++  OPTION_RANGES, SPEC_FIELDS, DRAIN_FIELDS,
++  outbox_error, invalid, has_own, is_plain_object, clone_json, validate_json,
++  is_json_value, json_equal, is_int_in, validate_time, validate_id,
++  validate_key, validate_message, validate_options, add_time, retrying_delay,
++  normalize_error,
++}
++
++function copy_record(r) {
++  return {
++    id: r.id, key: r.key, group: r.group, message: clone_json(r.message),
++    notBefore: r.notBefore, state: r.state, attempts: r.attempts,
++    availableAt: r.availableAt, startedAt: r.startedAt, finishedAt: r.finishedAt,
++    result: clone_json(r.result),
++    error: r.error === null ? null : { code: r.error.code, message: r.error.message },
++  }
++}
++
++function exact_fields(obj, fields) {
++  const names = Object.getOwnPropertyNames(obj)
++  if (Object.getOwnPropertySymbols(obj).length > 0) return false
++  if (names.length !== fields.length) return false
++  for (const f of fields) if (!has_own(obj, f)) return false
++  return true
++}
++
++function is_error_pair(e) {
++  return is_plain_object(e) && exact_fields(e, ['code', 'message']) &&
++    typeof e.code === 'string' && typeof e.message === 'string'
++}
++
++function parse_snapshot(input) {
++  if (!is_plain_object(input)) throw new Error('not a plain object')
++  const snap = clone_json(input, 'snapshot')
++  if (!exact_fields(snap, ['version', 'options', 'nextId', 'records'])) throw new Error('wrong fields')
++  if (snap.version !== SNAPSHOT_VERSION) throw new Error('unsupported version')
++  const o = snap.options
++  if (!is_plain_object(o) || !exact_fields(o, OPTION_FIELDS)) throw new Error('bad options')
++  for (const k of OPTION_FIELDS) {
++    if (!is_int_in(o[k], OPTION_RANGES[k][0], OPTION_RANGES[k][1])) throw new Error('option ' + k + ' out of range')
++  }
++  if (!is_int_in(snap.nextId, 1, MAX_SAFE)) throw new Error('bad nextId')
++  if (!Array.isArray(snap.records)) throw new Error('records must be an array')
++  if (snap.records.length > o.capacity) throw new Error('too many records')
++  const keys = new Set()
++  let prev = 0
++  for (const r of snap.records) {
++    if (!is_plain_object(r) || !exact_fields(r, RECORD_FIELDS)) throw new Error('bad record fields')
++    if (!is_int_in(r.id, 1, MAX_SAFE - 1) || r.id <= prev || r.id >= snap.nextId) throw new Error('bad record id')
++    prev = r.id
++    if (typeof r.key !== 'string' || r.key.length < 1 || r.key.length > 128 || keys.has(r.key)) throw new Error('bad record key')
++    keys.add(r.key)
++    if (r.group !== null && (typeof r.group !== 'string' || r.group.length < 1 || r.group.length > 128)) throw new Error('bad record group')
++    validate_message(r.message, 'snapshot record message')
++    if (!is_int_in(r.notBefore, 0, MAX_SAFE) || !is_int_in(r.availableAt, 0, MAX_SAFE)) throw new Error('bad record time')
++    for (const t of ['startedAt', 'finishedAt']) {
++      if (r[t] !== null && !is_int_in(r[t], 0, MAX_SAFE)) throw new Error('bad record ' + t)
++    }
++    if (STATES.indexOf(r.state) === -1) throw new Error('bad record state')
++    if (!is_int_in(r.attempts, 0, o.maxAttempts)) throw new Error('bad record attempts')
++    if (r.state === 'running' && r.attempts < 1) throw new Error('running record without attempts')
++    if (r.state !== 'succeeded' && r.result !== null) throw new Error('result on unsucceeded record')
++    if (r.error !== null && !is_error_pair(r.error)) throw new Error('bad record error')
++    const term = TERMINAL.indexOf(r.state) !== -1
++    if (term ? r.finishedAt === null : r.finishedAt !== null) throw new Error('bad record finishedAt')
++  }
++  return snap
++}
++
++function create_state(options) {
++  let opts = validate_options(options)
++  const onEvent = opts.onEvent
++  let records = new Map()
++  let byKey = new Map()
++  let nextId = 1
++
++  function emit(event, r, at, extra) {
++    if (!onEvent) return
++    const n = { event: event, id: r.id, key: r.key, group: r.group, attempt: r.attempts, state: r.state, at: at }
++    if (extra) for (const k of Object.keys(extra)) n[k] = extra[k]
++    try { onEvent(n) } catch (e) { /* observers are isolated */ }
++  }
++
++  function running(id) {
++    validate_id(id)
++    const r = records.get(id)
++    if (!r) throw invalid('no record ' + id)
++    return r
++  }
++
++  function recover_running() {
++    const ids = []
++    for (const r of records.values()) {
++      if (r.state !== 'running') continue
++      ids.push(r.id)
++      if (r.attempts < opts.maxAttempts) {
++        r.state = 'pending'; r.startedAt = null; r.finishedAt = null
++      } else {
++        r.state = 'failed'
++        r.finishedAt = r.startedAt !== null ? r.startedAt : r.availableAt
++        if (r.error === null) r.error = { code: 'outbox_interrupted', message: 'Delivery was interrupted before it could settle.' }
++      }
++    }
++    return ids
++  }
++
++  const state = {
++    options: () => ({ capacity: opts.capacity, maxAttempts: opts.maxAttempts, retryDelay: opts.retryDelay, retention: opts.retention }),
++    size: () => records.size,
++    next_id: () => nextId,
++    fence: () => nextId - 1,
++    has: (id) => records.has(id),
++    enqueue: function (spec) {
++      if (!is_plain_object(spec)) throw invalid('enqueue specification must be a plain object')
++      for (const k of Object.getOwnPropertyNames(spec)) {
++        if (SPEC_FIELDS.indexOf(k) === -1) throw invalid('unknown enqueue field ' + k)
++      }
++      const key = validate_key(spec.key, 'key')
++      if (spec.message === undefined) throw invalid('message is required')
++      const message = validate_message(spec.message, 'message')
++      let group = spec.group === undefined ? null : spec.group
++      if (group !== null) validate_key(group, 'group')
++      const notBefore = spec.notBefore === undefined ? 0 : validate_time(spec.notBefore, 'notBefore')
++      const existing = byKey.get(key)
++      if (existing !== undefined) {
++        const r = records.get(existing)
++        if (r.group === group && r.notBefore === notBefore && json_equal(r.message, message)) {
++          return { duplicate: true, record: copy_record(r) }
++        }
++        throw outbox_error('outbox_conflict', 'key ' + key + ' is retained with a different specification')
++      }
++      if (records.size >= opts.capacity) throw outbox_error('outbox_full', 'capacity ' + opts.capacity + ' reached')
++      if (nextId === MAX_SAFE) throw outbox_error('outbox_exhausted', 'ids are exhausted')
++      const r = {
++        id: nextId++, key: key, group: group, message: message, notBefore: notBefore,
++        state: 'pending', attempts: 0, availableAt: notBefore, startedAt: null,
++        finishedAt: null, result: null, error: null,
++      }
++      records.set(r.id, r)
++      byKey.set(key, r.id)
++      return { duplicate: false, record: copy_record(r) }
++    },
++    get: function (id) {
++      validate_id(id)
++      const r = records.get(id)
++      return r ? copy_record(r) : null
++    },
++    list: () => Array.from(records.values()).map(copy_record),
++    cancel: function (id, now) {
++      validate_id(id)
++      now = validate_time(now, 'now')
++      const r = records.get(id)
++      if (!r || r.state !== 'pending') return false
++      r.state = 'cancelled'; r.finishedAt = now; r.startedAt = null; r.result = null; r.error = null
++      return true
++    },
++    prune: function (now) {
++      now = validate_time(now, 'now')
++      const ids = []
++      for (const r of records.values()) {
++        if (TERMINAL.indexOf(r.state) !== -1 && now >= r.finishedAt && now - r.finishedAt >= opts.retention) ids.push(r.id)
++      }
++      for (const id of ids) {
++        byKey.delete(records.get(id).key)
++        records.delete(id)
++      }
++      return ids
++    },
++    snapshot: () => ({ version: SNAPSHOT_VERSION, options: state.options(), nextId: nextId, records: state.list() }),
++    restore: function (input) {
++      let snap
++      try {
++        snap = parse_snapshot(input)
++      } catch (e) {
++        throw invalid('malformed snapshot: ' + (e && e.message))
++      }
++      opts = { capacity: snap.options.capacity, maxAttempts: snap.options.maxAttempts, retryDelay: snap.options.retryDelay, retention: snap.options.retention, onEvent: onEvent }
++      nextId = snap.nextId
++      records = new Map()
++      byKey = new Map()
++      for (const r of snap.records) {
++        records.set(r.id, r)
++        byKey.set(r.key, r.id)
++      }
++      return recover_running()
++    },
++    begin: function (id, now) {
++      now = validate_time(now, 'now')
++      const r = running(id)
++      if (r.state !== 'pending') throw invalid('record ' + id + ' is not pending')
++      r.attempts++
++      r.state = 'running'
++      r.startedAt = now
++      emit('begin', r, now)
++      return copy_record(r)
++    },
++    succeed: function (id, now, result) {
++      now = validate_time(now, 'now')
++      const r = running(id)
++      if (r.state !== 'running') throw invalid('record ' + id + ' is not running')
++      let value
++      try {
++        value = result === undefined ? null : clone_json(result, 'result')
++      } catch (e) {
++        throw outbox_error('outbox_bad_result', 'result is not a JSON value')
++      }
++      r.state = 'succeeded'; r.finishedAt = now; r.result = value; r.error = null
++      emit('success', r, now, { result: clone_json(value) })
++      return copy_record(r)
++    },
++    fail: function (id, now, error) {
++      now = validate_time(now, 'now')
++      const r = running(id)
++      if (r.state !== 'running') throw invalid('record ' + id + ' is not running')
++      const err = normalize_error(error)
++      r.error = err
++      r.result = null
++      if (r.attempts < opts.maxAttempts) {
++        r.state = 'pending'
++        r.finishedAt = null
++        r.availableAt = add_time(now, retrying_delay(opts.retryDelay, r.attempts))
++        emit('retry', r, now, { error: { code: err.code, message: err.message }, availableAt: r.availableAt })
++      } else {
++        r.state = 'failed'
++        r.finishedAt = now
++        emit('failed', r, now, { error: { code: err.code, message: err.message } })
++      }
++      return copy_record(r)
++    },
++    retry_delay: (attempts) => retrying_delay(opts.retryDelay, attempts),
++    next_candidate: function (now, gate) {
++      now = validate_time(now, 'now')
++      gate = gate || {}
++      const fence = gate.fence === undefined ? nextId - 1 : gate.fence
++      if (!is_int_in(fence, 0, MAX_SAFE - 1)) throw invalid('fence must be an integer')
++      const attempted = gate.attempted instanceof Set ? gate.attempted : new Set(gate.attempted || [])
++      const seen = new Set()
++      for (const r of records.values()) {
++        if (TERMINAL.indexOf(r.state) !== -1) continue
++        if (r.group !== null) {
++          if (seen.has(r.group)) continue
++          seen.add(r.group)
++        }
++        if (r.state === 'pending' && r.availableAt <= now && !attempted.has(r.id) && r.id <= fence) return copy_record(r)
++      }
++      return null
++    },
++    recover_running: recover_running,
++  }
++  for (const k of ['capacity', 'maxAttempts', 'retryDelay', 'retention']) {
++    Object.defineProperty(state, k, { enumerable: true, get: () => opts[k] })
++  }
++  Object.defineProperty(state, 'onEvent', { enumerable: true, get: () => onEvent })
++  return state
++}
++
++const helpers = module.exports
++module.exports = create_state
++Object.assign(create_state, helpers, {
++  create_state: create_state, create: create_state, make_outbox_state: create_state,
++  default: create_state, copy_record: copy_record,
++})
+diff --git a/lib/checkpoint-outbox.js b/lib/checkpoint-outbox.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..8ec0727bd50fcced7aeb273fb4474c3a8a4607ec
+--- /dev/null
++++ b/lib/checkpoint-outbox.js
+@@ -0,0 +1,40 @@
++/* Copyright (c) 2024 Richard Rodger and other contributors, MIT License */
++'use strict'
++
++const make_controller = require('./checkpoint-outbox-runner')
++
++const NAME = 'checkpoint-outbox'
++
++function remove_define_action(root) {
++  // Seneca core registers a role:seneca,plugin:define action for every
++  // plugin; the outbox must add no actions, so that entry is removed.
++  try {
++    const router = root.private$ && root.private$.actrouter
++    if (!router || 'function' !== typeof router.list) return
++    const found = router.list({ role: 'seneca', plugin: 'define', name: NAME })
++    for (const item of found) {
++      router.remove(item.match)
++    }
++  } catch (e) {
++    /* ignore */
++  }
++}
++
++function checkpoint_outbox() {
++  const root = this.root
++
++  remove_define_action(root)
++
++  function create(options) {
++    return make_controller(root, options)
++  }
++
++  return {
++    name: NAME,
++    exports: { create: create },
++  }
++}
++
++Object.defineProperty(checkpoint_outbox, 'name', { value: NAME })
++
++module.exports = checkpoint_outbox

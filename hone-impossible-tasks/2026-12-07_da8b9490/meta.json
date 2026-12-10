@@ -1,0 +1,202 @@
+{
+ "archive_version": 1,
+ "archived_at": 1796656424,
+ "challenge_id": "da8b949038da4984953917fcf077b677",
+ "expires_at": 1796657249,
+ "hotkeys": [
+  {
+   "candidate_seq": 1000,
+   "hotkey": "5CUPrcNh9D1HPv5QwrAZECQmV7NXoFnGccSzWFXVjX1BqPHA",
+   "note": "verified: ",
+   "submission_bytes": 15051,
+   "submission_file": "submission.patch",
+   "submission_max_bytes": 1048576,
+   "submission_sha256": "a984cdfad2f39de7351b43ce8d4ab4cb8378a7a8b760effaca87d86cc25cf7fb",
+   "submission_upload_id": "NzZ-a2qNUCN-LFzMuzdO4QISLhTJNQUO",
+   "trajectory_bytes": 457930,
+   "trajectory_file": "trajectory.json",
+   "trajectory_max_bytes": 134217728,
+   "trajectory_sha256": "51c1c7a22fca95ae7cda7b4c37462064751f1facead86de34efde38019b1cfeb",
+   "trajectory_upload_id": "ESsLkRpGsPW9HP28oCtnhyrQ0iF1wC9T",
+   "uid": 168,
+   "uploaded": true
+  }
+ ],
+ "identity": {
+  "authoring_version": "bulk-author-v2",
+  "execution_profile_id": "repo-polyglot-v1",
+  "instruction": "Add a new feature to this repository: Stateful origination routing rehearsal with atomic refresh.\n\nAdd a local origination routing rehearsal session backed by the existing Trunking API. Sessions select endpoints deterministically by priority and weight, accept lease-based health feedback, preserve appropriate state across configuration replacement, and refresh complete snapshots through bounded pagination. This advisory simulator neither places calls nor changes Twilio configuration.\n\nPublic interface: Import github.com/twilio/twilio-go/rest/trunking/v1, whose package name is openapi. Add NewOriginationRouter(service *ApiService, trunkSID string, options OriginationRouterOptions) (*OriginationRouter, error), and methods Replace(resources []TrunkingV1OriginationUrl) error, Next(now time.Time, excludedSIDs []string) (OriginationLease, error), Report(leaseID uint64, success bool, now time.Time) error, Snapshot() OriginationRouterSnapshot, and Refresh() error. Define OriginationRouterOptions{FailureThreshold int; Cooldown time.Duration; MaxPages int}, OriginationRoute{SID string; SipURL string; Priority int; Weight int; Enabled bool}, OriginationLease{ID uint64; Route OriginationRoute}, OriginationRouterSnapshot{Generation uint64; Routes []OriginationRoute; Pending int}, and OriginationError{Code string; Page int; Err error}, with Error() string and Unwrap() error. The complete normative specification belongs in docs/origination-router.md.\n\nThe design and exact behavior are documented in docs/origination-router.md (already in the repository). Implement the feature so that it follows this description, the documentation and the public interface exactly; tests will exercise the public interface described there. Keep the rest of the project's behavior unchanged. Go (image toolchain), offline with vendored modules: export GOFLAGS=-mod=vendor GOTOOLCHAIN=local GOPROXY=off GOCACHE=/tmp/gocache.",
+  "patch_format": "unified_diff_v1",
+  "primary_language": "go",
+  "schema_version": 1,
+  "task_kind": "feature",
+  "task_type": "repository_patch_v1",
+  "verifier_policy": "command-gold-digest-v1",
+  "verifier_sha256": "3b1223c3cca7d1fe549b15d4f958ecf1e912122cd8ef65571197dc7e8714c6b4",
+  "working_directory": ".",
+  "workspace_sha256": "9bd926cc88a20ee9a962fb03ae618a1dc1fb7772e1ecc5832004074b279c8802"
+ },
+ "pool": [
+  {
+   "bytes": 15051,
+   "note": "verified: ",
+   "rank": 3,
+   "seq": 1000,
+   "sha256": "a984cdfad2f39de7351b43ce8d4ab4cb8378a7a8b760effaca87d86cc25cf7fb",
+   "status": "verified"
+  }
+ ],
+ "solve": {
+  "cost_usd": 1.47573,
+  "effort_capped": {
+   "review:xhigh->low": 1,
+   "solver:high->low": 1
+  },
+  "effort_caps": {
+   "review": "low",
+   "solver": "low"
+  },
+  "errors": [],
+  "model_calls": 26,
+  "model_name": "claude-opus-4-8",
+  "model_provider": "claude-cli",
+  "pristine": {
+   "runs": 1,
+   "seconds": 17.75107448315248,
+   "skipped": 0,
+   "weak": 0
+  },
+  "review": {
+   "ambiguous": 0,
+   "completion_tokens": 7703,
+   "cost_usd": 0.428574,
+   "docs_bytes": 25368,
+   "eligible": true,
+   "findings": 0,
+   "late_effort_reviews": 0,
+   "native": {
+    "byte_slice_ok": true,
+    "cost_usd": 1.04715,
+    "duplicate_tool_ids": 0,
+    "loss": "",
+    "models": {
+     "claude-opus-4-8": 16160
+    },
+    "nudges": 0,
+    "on": true,
+    "refused_calls": 0,
+    "refused_review_due": 0,
+    "restarts": 0,
+    "sessions": [
+     {
+      "cost_usd": 1.04715,
+      "effort": "low",
+      "end": "killed",
+      "init_tools": [
+       "mcp__box__shell",
+       "mcp__box__show_diff",
+       "mcp__box__submit",
+       "mcp__box__write_file"
+      ],
+      "model": "claude-opus-4-8",
+      "restart": "",
+      "results": 1,
+      "stdout_bytes": 185684,
+      "tokens": {
+       "cache_creation_input_tokens": 36082,
+       "cache_read_input_tokens": 564164,
+       "input_tokens": 50,
+       "output_tokens": 16160
+      },
+      "tool_uses": 24,
+      "turns": 25
+     }
+    ],
+    "size_stop": false,
+    "split_slices": 0,
+    "split_types": [],
+    "tokens": {
+     "cache_creation_input_tokens": 36082,
+     "cache_read_input_tokens": 564164,
+     "input_tokens": 50,
+     "output_tokens": 16160
+    },
+    "tool_calls": 24,
+    "user_turns": 1,
+    "wrap": {}
+   },
+   "own_check_notes": 0,
+   "prompt_tokens": 24853,
+   "rejected_after_review": 0,
+   "report_turns": 0,
+   "rounds": 0,
+   "scan_g_errors": 0,
+   "scan_g_hard": 0,
+   "scan_g_notes": 0,
+   "scan_g_pristine": "none",
+   "seconds": 104.92132741888054,
+   "selftest_refusals": 0,
+   "setup_tmp_notes": 0,
+   "skipped": "unusable answer",
+   "stop": "verified",
+   "untested": 0,
+   "v2": true
+  },
+  "round_error": "",
+  "seconds": 368.8,
+  "stopped_because": "verified",
+  "timings": {
+   "baseline_s": 1.4,
+   "extraction_s": 0.85,
+   "first_verified_left_s": 871.7,
+   "slow_notes": 0,
+   "slow_notes_shown": 0,
+   "started_at": 1796656055.8,
+   "verify_queue_wait_s": 0.0,
+   "verify_runs": [
+    {
+     "checks": 1,
+     "outcome": "verified",
+     "queue_wait_s": 0.0,
+     "seconds": 22.0,
+     "slow": false
+    }
+   ]
+  },
+  "tool_calls": 24,
+  "upload": {
+   "anchor_rank": null,
+   "anchor_seq": null,
+   "anchor_sha": "",
+   "base_seq": null,
+   "base_sha": "",
+   "chosen_seq": 1000,
+   "chosen_sha": "a984cdfad2f39de7351b43ce8d4ab4cb8378a7a8b760effaca87d86cc25cf7fb",
+   "differs": false,
+   "newest_seq": 1000,
+   "newest_sha": "a984cdfad2f39de7351b43ce8d4ab4cb8378a7a8b760effaca87d86cc25cf7fb",
+   "report_turns": 0,
+   "reviewed": false,
+   "scan_g": {
+    "chosen": [
+     "rest/trunking/v1/origination_policy.go:72 G1/literal",
+     "rest/trunking/v1/origination_refresh.go:41 G1/literal"
+    ],
+    "hard_blocked": 0,
+    "pristine": "none"
+   },
+   "upload_rule": "v2_select",
+   "uploaded_seq": 1000,
+   "uploaded_sha": "a984cdfad2f39de7351b43ce8d4ab4cb8378a7a8b760effaca87d86cc25cf7fb"
+  }
+ },
+ "task_id": "1c3f0c302fe7ef1757b784e8470382fb2e6e496f7db2abd362d4370209c76097",
+ "task_type": "repository_patch_v1",
+ "workspace": {
+  "compressed_size_bytes": 949760,
+  "expanded_size_bytes": 19742720,
+  "file": "workspace.tar.zst",
+  "note": "archived",
+  "sha256": "9bd926cc88a20ee9a962fb03ae618a1dc1fb7772e1ecc5832004074b279c8802"
+ }
+}

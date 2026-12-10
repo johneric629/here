@@ -1,0 +1,625 @@
+diff --git a/pydeps/depgraph.py b/pydeps/depgraph.py
+index 4cdd2ed610a03e9e488cf624a12010aea7b78cb3..9d46aca68d77b31b35004554772475445974bdcb 100644
+--- a/pydeps/depgraph.py
++++ b/pydeps/depgraph.py
+@@ -252,6 +252,12 @@ class Graph:
+ 
+ 
+ class DepGraph(object):
++
++    def impact_session(self, *, costs=None):
++        """Build an ImpactSession from this graph's import relationships."""
++        from pydeps.impact import ImpactSession
++        return ImpactSession.from_depgraph(self, costs=costs)
++
+     """The dependency graph.
+ 
+        It is the output of :func:`pydeps.py2depgraph.py2dep`
+diff --git a/pydeps/impact.py b/pydeps/impact.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..06e359420fc0b0df42b973d4125714ed8c535a6c
+--- /dev/null
++++ b/pydeps/impact.py
+@@ -0,0 +1,217 @@
++"""Public facade for resumable, transactional dependency-impact sessions.
++
++See ``docs/impact_sessions.md`` for the full feature specification.
++"""
++import os
++import tempfile
++
++from pydeps.impact_core import (ImpactError, Search, Topology, MAX_REVISION,
++                                 MAX_BUDGET, MAX_COST, MAX_NODES, MAX_EDGES,
++                                 _check_name, _check_int)
++from pydeps.impact_checkpoint import CheckpointError, decode, encode
++
++__all__ = ["ImpactSession", "ImpactError", "CheckpointError"]
++
++
++def _apply_one(op, node_set, edge_map):
++    if type(op) is not dict:
++        raise ImpactError('invalid', 'operation must be dict')
++    if 'op' not in op:
++        raise ImpactError('invalid', 'missing op')
++    kind = op['op']
++    keys = set(op.keys())
++    if kind == 'add':
++        if keys != {'op', 'name'}:
++            raise ImpactError('invalid', 'add keys')
++        name = op['name']
++        _check_name(name)
++        if name in node_set:
++            raise ImpactError('exists', name)
++        node_set.add(name)
++    elif kind == 'remove':
++        if keys != {'op', 'name'}:
++            raise ImpactError('invalid', 'remove keys')
++        name = op['name']
++        _check_name(name)
++        if name not in node_set:
++            raise ImpactError('unknown_node', name)
++        node_set.discard(name)
++        for k in [k for k in edge_map if k[0] == name or k[1] == name]:
++            del edge_map[k]
++    elif kind == 'set':
++        if keys != {'op', 'importer', 'imported', 'cost'}:
++            raise ImpactError('invalid', 'set keys')
++        importer = op['importer']
++        imported = op['imported']
++        cost = op['cost']
++        _check_name(importer)
++        _check_name(imported)
++        _check_int(cost, 1, MAX_COST, 'cost')
++        if importer not in node_set or imported not in node_set:
++            raise ImpactError('unknown_node', 'set endpoint')
++        edge_map[(importer, imported)] = cost
++    elif kind == 'unset':
++        if keys != {'op', 'importer', 'imported'}:
++            raise ImpactError('invalid', 'unset keys')
++        importer = op['importer']
++        imported = op['imported']
++        _check_name(importer)
++        _check_name(imported)
++        edge_map.pop((importer, imported), None)
++    else:
++        raise ImpactError('invalid', 'unknown op')
++
++
++class ImpactSession:
++    def __init__(self, nodes, edges, *, revision=0):
++        self._topo = Topology(nodes, edges, revision=revision)
++        self._search = None
++
++    @property
++    def revision(self):
++        return self._topo.revision
++
++    def snapshot(self):
++        return self._topo.snapshot()
++
++    def begin(self, changed, *, barriers=(), max_cost=None):
++        search = Search(self._topo, changed, barriers, max_cost)
++        self._search = search
++        return search.report()
++
++    def step(self, budget=1):
++        if self._search is None:
++            raise ImpactError('no_query', 'no active query')
++        _check_int(budget, 0, MAX_BUDGET, 'budget')
++        self._search.step(budget)
++        return self._search.report()
++
++    def result(self):
++        if self._search is None:
++            raise ImpactError('no_query', 'no active query')
++        return self._search.report()
++
++    def cancel(self):
++        self._search = None
++        return None
++
++    def apply(self, operations, *, expected_revision=None):
++        topo = self._topo
++        if expected_revision is not None:
++            _check_int(expected_revision, 0, MAX_REVISION, 'expected_revision')
++            if expected_revision != topo._revision:
++                raise ImpactError('conflict', 'revision conflict')
++        if not isinstance(operations, (list, tuple)):
++            raise ImpactError('invalid', 'operations must be list/tuple')
++        node_set = set(topo._node_set)
++        edge_map = dict(topo._edges)
++        for op in operations:
++            _apply_one(op, node_set, edge_map)
++        if len(node_set) > MAX_NODES or len(edge_map) > MAX_EDGES:
++            raise ImpactError('limit', 'size limit')
++        if node_set == topo._node_set and edge_map == topo._edges:
++            return topo._revision
++        if topo._revision == MAX_REVISION:
++            raise ImpactError('limit', 'revision exhausted')
++        new = Topology._trusted(node_set, edge_map, topo._revision + 1)
++        self._topo = new
++        self._search = None
++        return new._revision
++
++    def fork(self):
++        other = ImpactSession.__new__(ImpactSession)
++        other._topo = self._topo
++        other._search = self._search.clone() if self._search is not None else None
++        return other
++
++    def dumps(self):
++        return encode(self._topo, self._search)
++
++    def save(self, path):
++        fspath = os.fspath(path)
++        data = self.dumps().encode("ascii")
++        directory = os.path.dirname(fspath) or "."
++        fd, tmp = tempfile.mkstemp(dir=directory,
++                                   prefix=os.path.basename(fspath) + ".",
++                                   suffix=".tmp")
++        try:
++            with os.fdopen(fd, "wb") as fh:
++                fh.write(data)
++                fh.flush()
++                os.fsync(fh.fileno())
++            os.replace(tmp, fspath)
++        except BaseException:
++            try:
++                os.unlink(tmp)
++            except OSError:
++                pass
++            raise
++        return None
++
++    @classmethod
++    def loads(cls, text):
++        topo, search = decode(text)
++        session = cls.__new__(cls)
++        session._topo = topo
++        session._search = search
++        return session
++
++    @classmethod
++    def load(cls, path):
++        fspath = os.fspath(path)
++        with open(fspath, "rb") as fh:
++            raw = fh.read()
++        if raw[:3] == b"\xef\xbb\xbf":
++            raise CheckpointError('syntax', 'BOM')
++        try:
++            text = raw.decode("utf-8")
++        except UnicodeDecodeError:
++            raise CheckpointError('syntax', 'invalid utf-8')
++        return cls.loads(text)
++
++    def restore(self, text, *, expected_revision=None):
++        if expected_revision is not None:
++            _check_int(expected_revision, 0, MAX_REVISION, 'expected_revision')
++            if expected_revision != self._topo._revision:
++                raise ImpactError('conflict', 'revision conflict')
++        topo, search = decode(text)
++        self._topo = topo
++        self._search = search
++        return topo._revision
++
++    @classmethod
++    def from_depgraph(cls, graph, *, costs=None):
++        sources = graph.sources
++        node_list = list(sources.keys())
++        node_set = set(node_list)
++        edges = []
++        seen = set()
++        for importer in node_list:
++            imps = sources[importer].imports
++            for imported in imps:
++                if imported in node_set:
++                    key = (importer, imported)
++                    if key not in seen:
++                        seen.add(key)
++                        edges.append([importer, imported, 1])
++        topo = Topology(node_list, edges, revision=0)
++        session = cls.__new__(cls)
++        session._topo = topo
++        session._search = None
++        if costs is not None:
++            if not isinstance(costs, dict):
++                raise ImpactError('invalid', 'costs must be dict')
++            edge_map = dict(topo._edges)
++            for key, val in costs.items():
++                if not isinstance(key, (tuple, list)) or len(key) != 2:
++                    raise ImpactError('invalid', 'cost key shape')
++                importer = key[0]
++                imported = key[1]
++                _check_name(importer)
++                _check_name(imported)
++                _check_int(val, 1, MAX_COST, 'cost')
++                if (importer, imported) not in edge_map:
++                    raise ImpactError('unknown_edge', 'cost override')
++                edge_map[(importer, imported)] = val
++            session._topo = Topology._trusted(node_set, edge_map, 0)
++        return session
+diff --git a/pydeps/impact_checkpoint.py b/pydeps/impact_checkpoint.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e9d7e6828f1e7b8ce262fe3dfe131571661fb22b
+--- /dev/null
++++ b/pydeps/impact_checkpoint.py
+@@ -0,0 +1,154 @@
++"""Versioned, checksummed, replay-validated persistence for impact sessions."""
++import hashlib
++import json
++
++from pydeps.impact_core import (ImpactError, Search, Topology, MAX_REVISION,
++                                 MAX_QUERY_COST, MAX_BUDGET)
++
++FORMAT = "pydeps-impact"
++VERSION = 1
++
++
++class CheckpointError(ImpactError):
++    pass
++
++
++def canonical(value):
++    return json.dumps(value, ensure_ascii=True, sort_keys=True,
++                      separators=(",", ":"), allow_nan=False)
++
++
++def _query_payload(search):
++    if search is None:
++        return None
++    return {
++        "changed": list(search._changed),
++        "barriers": list(search._barrier_list),
++        "max_cost": search._max_cost,
++        "settled": search.settled_names(),
++    }
++
++
++def encode(topo, search):
++    snap = topo.snapshot()
++    payload = {
++        "revision": snap["revision"],
++        "nodes": snap["nodes"],
++        "edges": snap["edges"],
++        "query": _query_payload(search),
++    }
++    digest = hashlib.sha256(canonical(payload).encode("ascii")).hexdigest()
++    envelope = {"format": FORMAT, "version": VERSION,
++                "payload": payload, "sha256": digest}
++    return canonical(envelope) + "\n"
++
++
++_HEX = set("0123456789abcdef")
++
++
++def _is_hex64(s):
++    return isinstance(s, str) and len(s) == 64 and all(c in _HEX for c in s)
++
++
++class _Syntax(Exception):
++    pass
++
++
++def _dup_hook(pairs):
++    d = {}
++    for k, v in pairs:
++        if k in d:
++            raise _Syntax()
++        d[k] = v
++    return d
++
++
++def _bad_const(x):
++    raise _Syntax()
++
++
++def _strict_inc(arr):
++    prev = None
++    for x in arr:
++        if not isinstance(x, str):
++            return False
++        if prev is not None and not (prev < x):
++            return False
++        prev = x
++    return True
++
++
++def decode(text):
++    if not isinstance(text, str):
++        raise CheckpointError('syntax', 'not a str')
++    if text[:1] == "﻿":
++        raise CheckpointError('syntax', 'BOM')
++    try:
++        obj = json.loads(text, object_pairs_hook=_dup_hook,
++                         parse_constant=_bad_const)
++    except (_Syntax, json.JSONDecodeError, ValueError):
++        raise CheckpointError('syntax', 'not JSON')
++
++    if not isinstance(obj, dict) or set(obj.keys()) != {
++            "format", "version", "payload", "sha256"}:
++        raise CheckpointError('schema', 'envelope')
++    if obj["format"] != FORMAT:
++        raise CheckpointError('schema', 'format')
++    version = obj["version"]
++    if type(version) is not int:
++        raise CheckpointError('schema', 'version type')
++    if not _is_hex64(obj["sha256"]):
++        raise CheckpointError('schema', 'sha256')
++    payload = obj["payload"]
++    if not isinstance(payload, dict):
++        raise CheckpointError('schema', 'payload')
++
++    if version != VERSION:
++        raise CheckpointError('version', 'unsupported version')
++
++    digest = hashlib.sha256(canonical(payload).encode("ascii")).hexdigest()
++    if digest != obj["sha256"]:
++        raise CheckpointError('checksum', 'mismatch')
++
++    if set(payload.keys()) != {"revision", "nodes", "edges", "query"}:
++        raise CheckpointError('state', 'payload keys')
++    revision = payload["revision"]
++    if type(revision) is not int or not (0 <= revision <= MAX_REVISION):
++        raise CheckpointError('state', 'revision')
++    nodes = payload["nodes"]
++    edges = payload["edges"]
++    try:
++        topo = Topology(nodes, edges, revision=revision)
++    except ImpactError:
++        raise CheckpointError('state', 'topology')
++    snap = topo.snapshot()
++    if nodes != snap["nodes"] or edges != snap["edges"]:
++        raise CheckpointError('state', 'ordering')
++
++    query = payload["query"]
++    if query is None:
++        search = None
++    else:
++        if not isinstance(query, dict) or set(query.keys()) != {
++                "changed", "barriers", "max_cost", "settled"}:
++            raise CheckpointError('state', 'query shape')
++        changed = query["changed"]
++        barriers = query["barriers"]
++        max_cost = query["max_cost"]
++        settled = query["settled"]
++        for arr in (changed, barriers, settled):
++            if not isinstance(arr, list) or not _strict_inc(arr):
++                raise CheckpointError('state', 'query array')
++        if not (max_cost is None or
++                (type(max_cost) is int and 0 <= max_cost <= MAX_QUERY_COST)):
++            raise CheckpointError('state', 'max_cost')
++        try:
++            search = Search(topo, changed, barriers, max_cost)
++        except ImpactError:
++            raise CheckpointError('state', 'query build')
++        if len(settled) > MAX_BUDGET:
++            raise CheckpointError('state', 'settled length')
++        search.step(len(settled))
++        if search.settled_names() != settled:
++            raise CheckpointError('state', 'replay')
++    return topo, search
+diff --git a/pydeps/impact_core.py b/pydeps/impact_core.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..7d208a460c2e94bda5d378574530f14ae07d6b60
+--- /dev/null
++++ b/pydeps/impact_core.py
+@@ -0,0 +1,219 @@
++"""Immutable topology and resumable search engine for impact sessions."""
++import heapq
++
++MAX_NAME_LEN = 256
++MAX_COST = 2 ** 63 - 1
++MAX_REVISION = 2 ** 63 - 1
++MAX_QUERY_COST = 2 ** 127 - 1
++MAX_BUDGET = 4096
++MAX_NODES = 4096
++MAX_EDGES = 65536
++
++
++class ImpactError(ValueError):
++    def __init__(self, code, message=""):
++        self.code = code
++        super().__init__(code, message)
++
++
++def _check_name(name):
++    if type(name) is not str:
++        raise ImpactError('invalid', 'name must be str')
++    n = len(name)
++    if n < 1 or n > MAX_NAME_LEN:
++        raise ImpactError('invalid', 'name length')
++    for ch in name:
++        o = ord(ch)
++        if o < 0x20 or 0xD800 <= o <= 0xDFFF:
++            raise ImpactError('invalid', 'name char')
++
++
++def _check_int(value, lo, hi, what):
++    if type(value) is not int:
++        raise ImpactError('invalid', what)
++    if value < lo or value > hi:
++        raise ImpactError('invalid', what)
++
++
++def _namekey(name):
++    return (len(name), name)
++
++
++def _pathkey(path):
++    return [_namekey(n) for n in path]
++
++
++class Topology:
++    def __init__(self, nodes, edges, *, revision=0):
++        if not isinstance(nodes, (list, tuple)):
++            raise ImpactError('invalid', 'nodes must be list/tuple')
++        if not isinstance(edges, (list, tuple)):
++            raise ImpactError('invalid', 'edges must be list/tuple')
++        _check_int(revision, 0, MAX_REVISION, 'revision')
++        node_set = set()
++        for n in nodes:
++            _check_name(n)
++            if n in node_set:
++                raise ImpactError('invalid', 'duplicate node')
++            node_set.add(n)
++        edge_map = {}
++        for e in edges:
++            if not isinstance(e, (list, tuple)) or len(e) != 3:
++                raise ImpactError('invalid', 'edge shape')
++            importer, imported, cost = e[0], e[1], e[2]
++            _check_name(importer)
++            _check_name(imported)
++            _check_int(cost, 1, MAX_COST, 'cost')
++            key = (importer, imported)
++            if key in edge_map:
++                raise ImpactError('invalid', 'duplicate edge')
++            edge_map[key] = cost
++        for (importer, imported) in edge_map:
++            if importer not in node_set or imported not in node_set:
++                raise ImpactError('unknown_node', 'edge endpoint')
++        if len(node_set) > MAX_NODES:
++            raise ImpactError('limit', 'too many nodes')
++        if len(edge_map) > MAX_EDGES:
++            raise ImpactError('limit', 'too many edges')
++        self._revision = revision
++        self._node_set = node_set
++        self._edges = edge_map
++
++    @classmethod
++    def _trusted(cls, node_set, edge_map, revision):
++        self = cls.__new__(cls)
++        self._revision = revision
++        self._node_set = set(node_set)
++        self._edges = dict(edge_map)
++        return self
++
++    @property
++    def revision(self):
++        return self._revision
++
++    def snapshot(self):
++        return {
++            "revision": self._revision,
++            "nodes": sorted(self._node_set),
++            "edges": sorted([[k[0], k[1], v] for k, v in self._edges.items()]),
++        }
++
++    def _reverse_adj(self):
++        adj = {}
++        for (importer, imported), cost in self._edges.items():
++            adj.setdefault(imported, []).append((importer, cost))
++        return adj
++
++
++class Search:
++    def __init__(self, topo, changed, barriers, max_cost):
++        if not isinstance(changed, (list, tuple)):
++            raise ImpactError('invalid', 'changed must be list/tuple')
++        if not isinstance(barriers, (list, tuple)):
++            raise ImpactError('invalid', 'barriers must be list/tuple')
++        if max_cost is not None:
++            _check_int(max_cost, 0, MAX_QUERY_COST, 'max_cost')
++        for n in changed:
++            _check_name(n)
++        for n in barriers:
++            _check_name(n)
++        nodeset = topo._node_set
++        for n in changed:
++            if n not in nodeset:
++                raise ImpactError('unknown_node', 'changed')
++        for n in barriers:
++            if n not in nodeset:
++                raise ImpactError('unknown_node', 'barrier')
++        self._topo = topo
++        self._changed = sorted(set(changed))
++        self._barriers = set(barriers)
++        self._barrier_list = sorted(set(barriers))
++        self._max_cost = max_cost
++        self._adj = topo._reverse_adj()
++        self._dist = {}
++        self._routes = {}
++        self._witness = {}
++        self._heap = []
++        self._settled = []
++        self._settled_set = set()
++        for r in self._changed:
++            self._dist[r] = 0
++            self._routes[r] = 1
++            self._witness[r] = [r]
++            heapq.heappush(self._heap, (0, r))
++
++    def clone(self):
++        s = Search.__new__(Search)
++        s._topo = self._topo
++        s._changed = list(self._changed)
++        s._barriers = set(self._barriers)
++        s._barrier_list = list(self._barrier_list)
++        s._max_cost = self._max_cost
++        s._adj = self._adj
++        s._dist = dict(self._dist)
++        s._routes = dict(self._routes)
++        s._witness = {k: list(v) for k, v in self._witness.items()}
++        s._heap = list(self._heap)
++        s._settled = [{"module": r["module"], "cost": r["cost"],
++                       "routes": r["routes"], "witness": list(r["witness"])}
++                      for r in self._settled]
++        s._settled_set = set(self._settled_set)
++        return s
++
++    def _drain(self):
++        while self._heap and self._heap[0][1] in self._settled_set:
++            heapq.heappop(self._heap)
++
++    def _is_done(self):
++        self._drain()
++        return not self._heap
++
++    def _settle(self, name):
++        self._settled_set.add(name)
++        self._settled.append({
++            "module": name,
++            "cost": self._dist[name],
++            "routes": self._routes[name],
++            "witness": list(self._witness[name]),
++        })
++        if name in self._barriers:
++            return
++        base = self._dist[name]
++        for (nbr, w) in self._adj.get(name, ()):
++            if nbr in self._settled_set:
++                continue
++            newcost = base + w
++            if self._max_cost is not None and newcost > self._max_cost:
++                continue
++            if nbr not in self._dist or newcost < self._dist[nbr]:
++                self._dist[nbr] = newcost
++                self._routes[nbr] = self._routes[name]
++                self._witness[nbr] = self._witness[name] + [nbr]
++                heapq.heappush(self._heap, (newcost, nbr))
++            elif newcost == self._dist[nbr]:
++                self._routes[nbr] += self._routes[name]
++                cand = self._witness[name] + [nbr]
++                if _pathkey(cand) < _pathkey(self._witness[nbr]):
++                    self._witness[nbr] = cand
++
++    def step(self, budget):
++        count = 0
++        while count < budget:
++            self._drain()
++            if not self._heap:
++                break
++            cost, name = heapq.heappop(self._heap)
++            self._settle(name)
++            count += 1
++
++    def report(self):
++        return {
++            "revision": self._topo.revision,
++            "done": self._is_done(),
++            "settled": [{"module": r["module"], "cost": r["cost"],
++                         "routes": r["routes"], "witness": list(r["witness"])}
++                        for r in self._settled],
++        }
++
++    def settled_names(self):
++        return sorted(r["module"] for r in self._settled)

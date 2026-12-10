@@ -1,0 +1,318 @@
+{
+ "archive_version": 1,
+ "archived_at": 1796361849,
+ "challenge_id": "66659237be2b444fb59b6d8fea407752",
+ "expires_at": 1796362087,
+ "hotkeys": [
+  {
+   "candidate_seq": 1001,
+   "hotkey": "5CUPrcNh9D1HPv5QwrAZECQmV7NXoFnGccSzWFXVjX1BqPHA",
+   "note": "verified: ",
+   "submission_bytes": 23499,
+   "submission_file": "submission.patch",
+   "submission_max_bytes": 1048576,
+   "submission_sha256": "0b6da09a51d6b3eb8d6829d289e04da5a3ae60baa6c824889aabdb242d25a208",
+   "submission_upload_id": "AOtkWGLaA5Bc4t-84fOzy0_3JQzaqqr3",
+   "trajectory_bytes": 2986897,
+   "trajectory_file": "trajectory.json",
+   "trajectory_max_bytes": 134217728,
+   "trajectory_sha256": "e5adae7a1a00bd11e05b1ff0c1567ce0efec35c072571f704b5849f93d7e34f0",
+   "trajectory_upload_id": "80igVwrqSvtyBlQT3kVTjjyihkTaancG",
+   "uid": 84,
+   "uploaded": true
+  }
+ ],
+ "identity": {
+  "authoring_version": "bulk-author-v2",
+  "execution_profile_id": "repo-polyglot-v1",
+  "instruction": "Add a new feature to this repository: Resumable token journals with committed frames and exact Unicode replay.\n\nAdd a binary token-journal formatter, transactional batch writer, and recovery reader. Journals preserve token identity, record character and UTF-8 offsets, support streaming newline normalization across checkpoints, and resume after an interrupted write without duplicating committed text.\n\nPublic interface: TokenJournalFormatter is available from pygments.formatters and pygments.formatters.tokenjournal, registered as tokenjournal for *.ptj files. pygments.formatters.tokenjournal also exposes JournalWriter, JournalError, JournalReadResult, and read_token_journal. The CLI supports pygmentize -f tokenjournal -O newline=lf,batch_size=128. Full signatures, the canonical wire format, checkpoint schema, recovery semantics, and error codes are specified in doc/docs/tokenjournal.md.\n\nThe design and exact behavior are documented in doc/docs/tokenjournal.md (already in the repository). Implement the feature so that it follows this description, the documentation and the public interface exactly; tests will exercise the public interface described there. Keep the rest of the project's behavior unchanged. Python 3.12 (image interpreter), offline. Run project code with PYTHONPATH=/work:/work/src; no packages can be installed.",
+  "patch_format": "unified_diff_v1",
+  "primary_language": "python",
+  "schema_version": 1,
+  "task_kind": "feature",
+  "task_type": "repository_patch_v1",
+  "verifier_policy": "command-gold-digest-v1",
+  "verifier_sha256": "69f818f942e1970271c0444faaa99a280b68d8729b6d8c73fd8f2306778e4bc8",
+  "working_directory": ".",
+  "workspace_sha256": "4414b4b15953f14c6f200065ab0beaeec5246f45b69b5028a91c4f02ed6337ee"
+ },
+ "pool": [
+  {
+   "bytes": 23499,
+   "note": "verified: ",
+   "rank": 3,
+   "seq": 1001,
+   "sha256": "0b6da09a51d6b3eb8d6829d289e04da5a3ae60baa6c824889aabdb242d25a208",
+   "status": "verified"
+  },
+  {
+   "bytes": 23203,
+   "note": "verified: ",
+   "rank": 3,
+   "seq": 1000,
+   "sha256": "23c4f3b8bf5a287b5a3ae5f89f3021129def20b06486357bae2c8e27d8921208",
+   "status": "verified"
+  }
+ ],
+ "solve": {
+  "cost_usd": 9.92322,
+  "errors": [],
+  "model_calls": 20,
+  "model_name": "claude-opus-5-5",
+  "model_provider": "claude-cli",
+  "pristine": {
+   "runs": 2,
+   "seconds": 4.0141735770739615,
+   "skipped": 0,
+   "weak": 0
+  },
+  "review": {
+   "adjudication_capped": 0,
+   "adjudication_outcome": "",
+   "adjudications": 0,
+   "ambiguous": 0,
+   "checklist_edges": 28,
+   "checklist_outcomes": 18,
+   "checks_superseded": 0,
+   "completion_tokens": 30294,
+   "cost_usd": 0.9854566000000001,
+   "docs_bytes": 24686,
+   "eligible": true,
+   "findings": 1,
+   "late_effort_adjudications": 0,
+   "late_effort_reviews": 0,
+   "own_check_notes": 2,
+   "probe_cost_usd": 0.0,
+   "probe_failed": 0,
+   "probe_passed": 0,
+   "probe_runs": 0,
+   "probe_skipped": "",
+   "prompt_tokens": 51001,
+   "rejected_after_review": 0,
+   "rounds": 1,
+   "seconds": 260.27488811383955,
+   "selftest_refusals": 0,
+   "setup_tmp_notes": 0,
+   "skipped": "no room",
+   "superseded_quote_in_finding": 0,
+   "untested": 9
+  },
+  "round_error": "",
+  "seconds": 953.5,
+  "spec_act": {
+   "adjudications": 1,
+   "ambiguous": 0,
+   "box_notes": [],
+   "box_parts": [
+    2
+   ],
+   "box_queue_wait_s": 0.0,
+   "box_runs": 2,
+   "build_fails": 0,
+   "build_labels": [],
+   "computed_got": 0,
+   "computed_mismatch": 0,
+   "confirmed": 0,
+   "cost_usd": 0.187,
+   "early": {
+    "cancelled": 0,
+    "discarded_changed": 0,
+    "discarded_cost_usd": 0.0,
+    "joined_j1": 1,
+    "joined_j2": 1,
+    "launched": 2,
+    "merged_messages": 0,
+    "not_joined": 0,
+    "unjoined_recorded": 0,
+    "wait_s": 3.1
+   },
+   "enabled": true,
+   "env_modules": [],
+   "env_notes": 0,
+   "failures_sent": 3,
+   "feedback_turns": 0,
+   "late": 0,
+   "late_left": [],
+   "no_computed": 0,
+   "no_source": 0,
+   "not_confirmed": [],
+   "outcome": "no quoted consistent failure",
+   "pre_writer_seq": null,
+   "rejected": 3,
+   "sources_excerpt": 3,
+   "sources_sent": 3,
+   "timing": [
+    {
+     "adj_s": 19.8,
+     "box_s": 3.1,
+     "early": true,
+     "seq": 1000,
+     "start_left": 542.0,
+     "used": true
+    },
+    {
+     "adj_s": null,
+     "box_s": 3.1,
+     "early": true,
+     "seq": 1001,
+     "start_left": 180.9,
+     "used": false
+    }
+   ],
+   "unclear": 0,
+   "writer_confirmed": [],
+   "writer_wait_s": 0.0
+  },
+  "spec_shadow": {
+   "answer_bytes": 79576,
+   "answer_tokens": 87693,
+   "box": "ran (acting run)",
+   "box_seconds": null,
+   "cost_lower_bound": false,
+   "effort": "high",
+   "enabled": true,
+   "env_modules": [],
+   "env_notes": 0,
+   "failed": 3,
+   "failed_quoted": 3,
+   "failed_unquoted": 0,
+   "files": 2,
+   "finished": 6,
+   "flaky": 0,
+   "parts": [
+    {
+     "answer_bytes": 32473,
+     "answer_tokens": 37038,
+     "cost_lower_bound": false,
+     "files": 1,
+     "part": "1/2",
+     "recorded": "model_turn",
+     "request_bytes": 34607,
+     "reserve_bytes": 1006400,
+     "status": "written",
+     "thinking_tokens": 21154,
+     "writer_cost_usd": 0.83955,
+     "writer_error": "",
+     "writer_seconds": 298.2,
+     "written_left_s": 830.9
+    },
+    {
+     "answer_bytes": 47103,
+     "answer_tokens": 50655,
+     "cost_lower_bound": false,
+     "files": 1,
+     "part": "2/2",
+     "recorded": "model_turn",
+     "request_bytes": 34807,
+     "reserve_bytes": 1006668,
+     "status": "written",
+     "thinking_tokens": 26999,
+     "writer_cost_usd": 1.11293,
+     "writer_error": "",
+     "writer_seconds": 397.2,
+     "written_left_s": 731.9
+    }
+   ],
+   "passed": 327,
+   "prompt_sha": "c96ef2bcf83c",
+   "quoted": [
+    {
+     "id": "p1:f_lf",
+     "quote": "1. create `JournalWriter(outfile, newline=self.newline)`,"
+    },
+    {
+     "id": "p1:n_finish_row",
+     "quote": "exactly one row `[pending_name, "
+    },
+    {
+     "id": "p1:wf_pending_after",
+     "quote": "`pending` is `null` or a canonical token name: the held `CR` owner *after*"
+    }
+   ],
+   "recorded": "model_turn",
+   "request_bytes": 69414,
+   "reserve_bytes": 2013068,
+   "runs": 6,
+   "slot_waits": 0,
+   "status": "written",
+   "thinking_tokens": 48153,
+   "writer_cost_usd": 1.95248,
+   "writer_error": "",
+   "writer_parts": 2,
+   "writer_seconds": 397.2,
+   "written_left_s": 731.9
+  },
+  "stopped_because": "verified",
+  "timings": {
+   "baseline_s": 0.73,
+   "extraction_s": 0.64,
+   "first_verified_left_s": 542.0,
+   "slow_notes": 0,
+   "slow_notes_shown": 0,
+   "started_at": 1796360896.4,
+   "verify_queue_wait_s": 0.0,
+   "verify_runs": [
+    {
+     "checks": 1,
+     "outcome": "fix_failed",
+     "queue_wait_s": 0.0,
+     "seconds": 3.1,
+     "slow": false
+    },
+    {
+     "checks": 1,
+     "outcome": "fix_failed",
+     "queue_wait_s": 0.0,
+     "seconds": 3.0,
+     "slow": false
+    },
+    {
+     "checks": 1,
+     "outcome": "verified",
+     "queue_wait_s": 0.0,
+     "seconds": 3.5,
+     "slow": false
+    },
+    {
+     "checks": 1,
+     "outcome": "verified",
+     "queue_wait_s": 0.0,
+     "seconds": 3.3,
+     "slow": false
+    }
+   ]
+  },
+  "tool_calls": 22,
+  "upload": {
+   "act": true,
+   "act_base_seq": null,
+   "act_base_sha": "",
+   "act_would_guard": false,
+   "anchor_rank": 3,
+   "anchor_seq": 1000,
+   "anchor_sha": "23c4f3b8bf5a287b5a3ae5f89f3021129def20b06486357bae2c8e27d8921208",
+   "base_seq": 1000,
+   "base_sha": "23c4f3b8bf5a287b5a3ae5f89f3021129def20b06486357bae2c8e27d8921208",
+   "differs": true,
+   "flag": false,
+   "newest_confirmed": false,
+   "newest_seq": 1001,
+   "newest_sha": "0b6da09a51d6b3eb8d6829d289e04da5a3ae60baa6c824889aabdb242d25a208",
+   "pre_writer_seq": null,
+   "reviewed": true,
+   "upload_rule": "newest",
+   "uploaded_seq": 1001,
+   "uploaded_sha": "0b6da09a51d6b3eb8d6829d289e04da5a3ae60baa6c824889aabdb242d25a208",
+   "would_anchor_first": true
+  }
+ },
+ "task_id": "e699ee05ea43155c64b81183b0947e7e387d1f59deca2d44dd70cf11f4be0910",
+ "task_type": "repository_patch_v1",
+ "workspace": {
+  "compressed_size_bytes": 3746067,
+  "expanded_size_bytes": 47349760,
+  "file": "workspace.tar.zst",
+  "note": "archived",
+  "sha256": "4414b4b15953f14c6f200065ab0beaeec5246f45b69b5028a91c4f02ed6337ee"
+ }
+}

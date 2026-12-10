@@ -1,0 +1,141 @@
+{
+ "archive_version": 1,
+ "archived_at": 1796571102,
+ "challenge_id": "bcc55b4dbd2f4cc79724e82b3026fd83",
+ "expires_at": 1796571205,
+ "hotkeys": [
+  {
+   "candidate_seq": 1000,
+   "hotkey": "5CUPrcNh9D1HPv5QwrAZECQmV7NXoFnGccSzWFXVjX1BqPHA",
+   "note": "fallback: nothing better",
+   "submission_bytes": 0,
+   "submission_file": "submission.patch",
+   "submission_max_bytes": 1048576,
+   "submission_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "submission_upload_id": "WBG2vgiU33XWfIMQTqN8zhz37hB91UXX",
+   "trajectory_bytes": 868148,
+   "trajectory_file": "trajectory.json",
+   "trajectory_max_bytes": 134217728,
+   "trajectory_sha256": "fb5cff1690118c3628808438c5db33c5f9b1b7cc6755682435d8bb0a035cc5c3",
+   "trajectory_upload_id": "b2RVgwBdydJI-_5y594H9yr2P3h1Y6kx",
+   "uid": 168,
+   "uploaded": true
+  }
+ ],
+ "identity": {
+  "authoring_version": "bulk-author-v2",
+  "execution_profile_id": "repo-polyglot-v1",
+  "instruction": "Add a new feature to this repository: Revision-pinned replacement plans for Google Docs.\n\nAdd a public Python workflow for preparing, reviewing, saving, restoring, and applying literal-text replacement plans through BatchOperationManager. Preparation reads one document snapshot; every replacement is resolved against that snapshot, including nested tabs, headers, footers, footnotes, and table-cell paragraphs. Plans combine Unicode-aware matching, occurrence selection, deterministic overlap arbitration, immutable persistence, privacy-aware previews, and a revision-guarded atomic write. This fills the gap between replaceAllText and the existing insertion-only semantic anchors. The implementation must use existing tab/segment selection and request-building facilities. Keep production changes below 45000 bytes across the four new implementation modules and the edit to batch_operation_manager.py; target approximately 36000 bytes. No additional dependencies or network access are needed for tests. The sole solver-facing specification will be docs/revision_pinned_replacements.md, which must contain all normative contracts from this plan, including errors, schemas, ordering, Unicode boundaries, persistence, and service-call behavior.\n\nPublic interface: Existing import: from gdocs.managers.batch_operation_manager import BatchOperationManager. Add async methods prepare_replacements(self, document_id: str, rules: list[dict], *, scopes: list[dict] | None = None, options: dict | None = None) -> ReplacementPlan and apply_replacements(self, plan: ReplacementPlan) -> dict. New imports: from gdocs.managers.replacement_compiler import ReplacementError, compile_replacements; from gdocs.managers.replacement_plan import ReplacementPlan; from gdocs.managers.replacement_preview import render_replacement_plan. compile_replacements(snapshot: dict, rules: list[dict], *, scopes=None, options=None) -> dict is pure. ReplacementPlan.create(document_id, snapshot, rules, *, scopes=None, options=None) is a classmethod; from_dict(value) and from_json(text) are classmethods; to_dict() and to_json() export the persisted format. Read-only properties document_id, revision_id, and compiled expose identifiers and a detached compilation dictionary. render_replacement_plan(plan, *, include_shadowed=False, include_requests=False, redact=False, preview_units=80) -> str returns canonical JSON. ReplacementError subclasses ValueError and exposes code: str; exception wording is not contractual. There is no new MCP tool or CLI flag: the supported user-facing entry point is the existing manager's Python API. Existing execute_batch_operations behavior remains compatible.\n\nThe design and exact behavior are documented in docs/revision_pinned_replacements.md (already in the repository). Implement the feature so that it follows this description, the documentation and the public interface exactly; tests will exercise the public interface described there. Keep the rest of the project's behavior unchanged. Python 3.12 (image interpreter), offline. Run project code with PYTHONPATH=/work:/work/src; no packages can be installed.",
+  "patch_format": "unified_diff_v1",
+  "primary_language": "python",
+  "schema_version": 1,
+  "task_kind": "feature",
+  "task_type": "repository_patch_v1",
+  "verifier_policy": "command-gold-digest-v1",
+  "verifier_sha256": "2fd5f35ec27f303ab059de04ef79b14ece00f893e66bb84ab3d455fa6bddd111",
+  "working_directory": ".",
+  "workspace_sha256": "e34601943e5d5d0bfce1ae8e0be02206a55377644e4d5f107c80cd75598d8167"
+ },
+ "pool": [
+  {
+   "bytes": 0,
+   "note": "fallback: nothing better",
+   "rank": 0,
+   "seq": 1000,
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "status": "other"
+  }
+ ],
+ "solve": {
+  "cost_usd": 2.08429,
+  "errors": [
+   "model: transport_error  Claude CLI safeguards_flagged (exit 1)",
+   "model: transport_error  Claude CLI safeguards_flagged (exit 1)",
+   "model: transport_error  Claude CLI timed out on claude-opus-4-8 fallback",
+   "model: transport_error  Claude CLI safeguards_flagged (exit 1)",
+   "model: transport_error  Claude CLI timed out on claude-opus-4-8 fallback"
+  ],
+  "model_calls": 4,
+  "model_fallbacks": {
+   "failed:timeout": 2,
+   "ok": 1
+  },
+  "model_name": "claude-opus-5-5",
+  "model_provider": "claude-cli",
+  "pristine": {
+   "runs": 0,
+   "seconds": 0.0,
+   "skipped": 0,
+   "weak": 0
+  },
+  "review": {
+   "ambiguous": 0,
+   "completion_tokens": 0,
+   "cost_usd": 0.0,
+   "docs_bytes": 38057,
+   "eligible": true,
+   "findings": 0,
+   "late_effort_reviews": 0,
+   "own_check_notes": 0,
+   "prompt_tokens": 0,
+   "rejected_after_review": 0,
+   "report_turns": 0,
+   "rounds": 0,
+   "scan_g_errors": 0,
+   "scan_g_hard": 0,
+   "scan_g_notes": 0,
+   "scan_g_pristine": "none",
+   "seconds": 0.0,
+   "selftest_refusals": 0,
+   "setup_tmp_notes": 0,
+   "skipped": "",
+   "stop": "",
+   "untested": 0,
+   "v2": true
+  },
+  "round_error": "",
+  "seconds": 1089.2,
+  "stopped_because": "deadline",
+  "timings": {
+   "baseline_s": 0.18,
+   "extraction_s": 0.37,
+   "slow_notes": 0,
+   "slow_notes_shown": 0,
+   "started_at": 1796570013.4,
+   "verify_queue_wait_s": null,
+   "verify_runs": []
+  },
+  "tool_calls": 11,
+  "upload": {
+   "anchor_rank": null,
+   "anchor_seq": null,
+   "anchor_sha": "",
+   "base_seq": null,
+   "base_sha": "",
+   "chosen_seq": 1000,
+   "chosen_sha": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "differs": false,
+   "newest_seq": 1000,
+   "newest_sha": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "report_turns": 0,
+   "reviewed": false,
+   "scan_g": {
+    "chosen": [],
+    "hard_blocked": 0,
+    "pristine": "none"
+   },
+   "upload_rule": "v2_select",
+   "uploaded_seq": 1000,
+   "uploaded_sha": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+ },
+ "task_id": "e0e51a9fbb773447748d5a8c61500dd285106a4129a1dae7f4cc7f1f237c99d5",
+ "task_type": "repository_patch_v1",
+ "workspace": {
+  "compressed_size_bytes": 716528,
+  "expanded_size_bytes": 4628480,
+  "file": "workspace.tar.zst",
+  "note": "archived",
+  "sha256": "e34601943e5d5d0bfce1ae8e0be02206a55377644e4d5f107c80cd75598d8167"
+ }
+}

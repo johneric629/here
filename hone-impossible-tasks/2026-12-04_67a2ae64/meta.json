@@ -1,0 +1,354 @@
+{
+ "archive_version": 1,
+ "archived_at": 1796366803,
+ "challenge_id": "67a2ae6404f240ada2ebaa930e51e25b",
+ "expires_at": 1796367005,
+ "hotkeys": [
+  {
+   "candidate_seq": 1000,
+   "hotkey": "5CUPrcNh9D1HPv5QwrAZECQmV7NXoFnGccSzWFXVjX1BqPHA",
+   "note": "verified: ",
+   "submission_bytes": 17152,
+   "submission_file": "submission.patch",
+   "submission_max_bytes": 1048576,
+   "submission_sha256": "de8a4efa10152df80b65a54252bcf0888cc899fca2771f30ec2ef861bc291366",
+   "submission_upload_id": "vLCUcIzucIDJNQRumYceSCxVsCQPEAeI",
+   "trajectory_bytes": 1639217,
+   "trajectory_file": "trajectory.json",
+   "trajectory_max_bytes": 134217728,
+   "trajectory_sha256": "5333faacc439d5e8ea34564a37f7874ffc0453938739b6b5af4bfa84b9605363",
+   "trajectory_upload_id": "-xd3uDQyh-cHSKco8_aXBBCn6z8u1nco",
+   "uid": 84,
+   "uploaded": true
+  }
+ ],
+ "identity": {
+  "authoring_version": "bulk-author-v2",
+  "execution_profile_id": "repo-polyglot-v1",
+  "instruction": "Add a new feature to this repository: Revisioned, non-destructive coverage windows.\n\nAdd server-owned coverage windows that collect registered workers once per address, calculate reset-aware deltas against committed snapshots, and atomically advance a revision. Support preview requests, partial collection, changing selectors, and output-only filename filters without clearing worker counters.\n\nPublic interface: POST /v1/cover/window, registered by the existing server.Route method on both NewMemoryBasedServer() and NewFileBasedServer(...). The JSON API and its complete behavioral contract are documented in docs/coverage-windows.md. Existing registry and worker profile endpoints supply discovery and coverage; no CLI flag or change to the Action interface is required.\n\nThe design and exact behavior are documented in docs/coverage-windows.md (already in the repository). Implement the feature so that it follows this description, the documentation and the public interface exactly; tests will exercise the public interface described there. Keep the rest of the project's behavior unchanged. Go (image toolchain), offline with vendored modules: export GOFLAGS=-mod=vendor GOTOOLCHAIN=local GOPROXY=off GOCACHE=/tmp/gocache.",
+  "patch_format": "unified_diff_v1",
+  "primary_language": "go",
+  "schema_version": 1,
+  "task_kind": "feature",
+  "task_type": "repository_patch_v1",
+  "verifier_policy": "command-gold-digest-v1",
+  "verifier_sha256": "426622099c0a101834cf19cd2337fec89aca585e37cbe781008ee7e92be3259a",
+  "working_directory": ".",
+  "workspace_sha256": "18b955e3ce0f10881f3d4eca48b9f57a92ab655385c4f2e2797a09ebc225978c"
+ },
+ "pool": [
+  {
+   "bytes": 17152,
+   "note": "verified: ",
+   "rank": 3,
+   "seq": 1000,
+   "sha256": "de8a4efa10152df80b65a54252bcf0888cc899fca2771f30ec2ef861bc291366",
+   "status": "verified"
+  }
+ ],
+ "solve": {
+  "cost_usd": 6.65025,
+  "errors": [],
+  "model_calls": 13,
+  "model_name": "claude-opus-5-5",
+  "model_provider": "claude-cli",
+  "pristine": {
+   "runs": 2,
+   "seconds": 98.17077846382745,
+   "skipped": 0,
+   "weak": 0
+  },
+  "review": {
+   "adjudication_capped": 0,
+   "adjudication_outcome": "",
+   "adjudications": 0,
+   "ambiguous": 0,
+   "checklist_edges": 30,
+   "checklist_outcomes": 0,
+   "checks_superseded": 0,
+   "completion_tokens": 28766,
+   "cost_usd": 0.9709525999999999,
+   "docs_bytes": 19215,
+   "eligible": true,
+   "findings": 0,
+   "late_effort_adjudications": 0,
+   "late_effort_reviews": 0,
+   "own_check_notes": 0,
+   "probe_cost_usd": 0.0,
+   "probe_failed": 0,
+   "probe_passed": 0,
+   "probe_runs": 0,
+   "probe_skipped": "",
+   "prompt_tokens": 53008,
+   "rejected_after_review": 0,
+   "rounds": 1,
+   "seconds": 255.94882001611404,
+   "selftest_refusals": 0,
+   "setup_tmp_notes": 0,
+   "skipped": "",
+   "superseded_quote_in_finding": 0,
+   "untested": 10
+  },
+  "round_error": "",
+  "seconds": 991.3,
+  "spec_act": {
+   "adjudications": 1,
+   "ambiguous": 0,
+   "box_notes": [],
+   "box_parts": [],
+   "box_queue_wait_s": 0.0,
+   "box_runs": 1,
+   "build_fails": 0,
+   "build_labels": [],
+   "computed_got": 0,
+   "computed_mismatch": 0,
+   "confirmed": 0,
+   "cost_usd": 0.20416,
+   "early": {
+    "cancelled": 0,
+    "discarded_changed": 0,
+    "discarded_cost_usd": 0.0,
+    "joined_j1": 1,
+    "joined_j2": 0,
+    "launched": 1,
+    "merged_messages": 0,
+    "not_joined": 0,
+    "unjoined_recorded": 0,
+    "wait_s": 0.0
+   },
+   "enabled": true,
+   "env_modules": [],
+   "env_notes": 0,
+   "failures_sent": 12,
+   "feedback_turns": 0,
+   "late": 0,
+   "late_left": [],
+   "no_computed": 0,
+   "no_source": 0,
+   "not_confirmed": [],
+   "outcome": "nothing confirmed",
+   "pre_writer_seq": null,
+   "rejected": 0,
+   "sources_excerpt": 0,
+   "sources_sent": 12,
+   "timing": [
+    {
+     "adj_s": 17.0,
+     "box_s": 45.0,
+     "early": true,
+     "seq": 1000,
+     "start_left": 648.7,
+     "used": true
+    }
+   ],
+   "unclear": 12,
+   "writer_confirmed": [],
+   "writer_wait_s": 0.0
+  },
+  "spec_shadow": {
+   "answer_bytes": 87191,
+   "answer_tokens": 106495,
+   "box": "ran (acting run)",
+   "box_seconds": null,
+   "cost_lower_bound": false,
+   "effort": "high",
+   "enabled": true,
+   "env_modules": [],
+   "env_notes": 0,
+   "failed": 69,
+   "failed_quoted": 68,
+   "failed_unquoted": 1,
+   "files": 2,
+   "finished": 6,
+   "flaky": 2,
+   "parts": [
+    {
+     "answer_bytes": 42034,
+     "answer_tokens": 53610,
+     "cost_lower_bound": false,
+     "files": 1,
+     "part": "1/2",
+     "recorded": "model_turn",
+     "request_bytes": 27547,
+     "reserve_bytes": 996988,
+     "status": "written",
+     "thinking_tokens": 34123,
+     "writer_cost_usd": 1.1426,
+     "writer_error": "",
+     "writer_seconds": 436.5,
+     "written_left_s": 695.3
+    },
+    {
+     "answer_bytes": 45157,
+     "answer_tokens": 52885,
+     "cost_lower_bound": false,
+     "files": 1,
+     "part": "2/2",
+     "recorded": "model_turn",
+     "request_bytes": 27565,
+     "reserve_bytes": 997012,
+     "status": "written",
+     "thinking_tokens": 31747,
+     "writer_cost_usd": 1.12826,
+     "writer_error": "",
+     "writer_seconds": 425.5,
+     "written_left_s": 706.2
+    }
+   ],
+   "passed": 181,
+   "prompt_sha": "c96ef2bcf83c",
+   "quoted": [
+    {
+     "id": "p2:baseline_complete_not_filtered",
+     "quote": "a successful commit replaces the baseline of every successfully parsed selected worker with its **complete current normalized profile**, never with its delta and never with the filtered output."
+    },
+    {
+     "id": "p2:err_row_revision_conflict",
+     "quote": "| `revision_conflict` | 409 | `"
+    },
+    {
+     "id": "p2:err_row_worker",
+     "quote": "| `worker` | 502 | the implicated worker |"
+    },
+    {
+     "id": "p2:legacy_list",
+     "quote": "Nothing else changes: the `Action` interface, the generated instrumentation and the semantics of `/v1/cover/register`, `/v1/cover/profile`, `/v1/cover/clear`, `/v1/cover/init`, `/v1/cover/list` and `/v1/cover/remove` are untouched."
+    },
+    {
+     "id": "p2:legacy_no_window_state",
+     "quote": "It is the delta counterpart of the legacy `POST /v1/cover/profile` endpoint, which keeps returning whole profiles and never touches any window state."
+    },
+    {
+     "id": "p2:legacy_profile_whole",
+     "quote": "It is the delta counterpart of the legacy `POST /v1/cover/profile` endpoint, which keeps returning whole profiles and never touches any window state."
+    },
+    {
+     "id": "p2:legacy_profile_whole_after_window",
+     "quote": "Nothing else changes: the `Action` interface, the generated instrumentation and the semantics of `/v1/cover/register`, `/v1/cover/profile`, `/v1/cover/clear`, `/v1/cover/init`, `/v1/cover/list` and `/v1/cover/remove` are untouched."
+    },
+    {
+     "id": "p2:rebase_baseline_current",
+     "quote": "Only this worker was restarted, the baseline is now its complete current profile."
+    },
+    {
+     "id": "p2:rebase_profile",
+     "quote": "`, only that worker restarts from its current counters: it contributes its complete current profile, it is reported in `resets`, and the other workers are unaffected."
+    },
+    {
+     "id": "p2:rebase_resets",
+     "quote": "`, only that worker restarts from its current counters: it contributes its complete current profile, it is reported in `resets`, and the other workers are unaffected."
+    },
+    {
+     "id": "p2:rebase_revision",
+     "quote": "`revision` is the new revision when `committed` is `true`, and the unchanged current revision when it is `false`."
+    },
+    {
+     "id": "p2:req_force_default_false",
+     "quote": "| `force` | boolean | `false` | keep going when a worker fails |"
+    },
+    {
+     "id": "p2:req_force_true_continues",
+     "quote": "| `force` | boolean | `false` | keep going when a worker fails |"
+    },
+    {
+     "id": "p2:req_no_profiles_all_failed",
+     "quote": "if the selection is empty, or if no valid profile is left after the collection and the parsing, `no_profiles` is reported."
+    },
+    {
+     "id": "p2:req_no_profiles_empty_selection",
+     "quote": "if the selection is empty, or if no valid profile is left after the collection and the parsing, `no_profiles` is reported."
+    },
+    {
+     "id": "p2:req_null_filter_element",
+     "quote": "a `null` element of a string array decodes to the empty string: an empty `service` or `address` element is a `bad_request`, while an empty filter string is a valid regular expression that matches everything;"
+    },
+    {
+     "id": "p2:req_null_service_element",
+     "quote": "a `null` element of a string array decodes to the empty string: an empty `service` or `address` element is a `bad_request`, while an empty filter string is a valid regular expression that matches everything;"
+    },
+    {
+     "id": "p2:req_revision_fraction",
+     "quote": "| `revision` | integer | required | `>= 0`, must fit an `int64`, no fraction |"
+    },
+    {
+     "id": "p2:req_revision_negative",
+     "quote": "| `revision` | integer | required | `>= 0`, must fit an `int64`, no fraction |"
+    },
+    {
+     "id": "p2:req_revision_over_int64",
+     "quote": "| `revision` | integer | required | `>= 0`, must fit an `int64`, no fraction |"
+    }
+   ],
+   "recorded": "model_turn",
+   "request_bytes": 55112,
+   "reserve_bytes": 1994000,
+   "runs": 6,
+   "slot_waits": 0,
+   "status": "written",
+   "thinking_tokens": 65870,
+   "writer_cost_usd": 2.27086,
+   "writer_error": "",
+   "writer_parts": 2,
+   "writer_seconds": 436.5,
+   "written_left_s": 695.3
+  },
+  "stopped_because": "verified",
+  "timings": {
+   "baseline_s": 0.45,
+   "extraction_s": 0.39,
+   "first_verified_left_s": 648.7,
+   "slow_notes": 1,
+   "slow_notes_shown": 0,
+   "started_at": 1796365812.2,
+   "verify_queue_wait_s": 0.0,
+   "verify_runs": [
+    {
+     "checks": 2,
+     "outcome": "verified",
+     "queue_wait_s": 0.0,
+     "seconds": 43.8,
+     "slow": false
+    },
+    {
+     "checks": 2,
+     "outcome": "verified",
+     "queue_wait_s": 0.0,
+     "seconds": 60.0,
+     "slow": true
+    }
+   ]
+  },
+  "tool_calls": 13,
+  "upload": {
+   "act": true,
+   "act_base_seq": null,
+   "act_base_sha": "",
+   "act_would_guard": false,
+   "anchor_rank": 3,
+   "anchor_seq": 1000,
+   "anchor_sha": "de8a4efa10152df80b65a54252bcf0888cc899fca2771f30ec2ef861bc291366",
+   "base_seq": 1000,
+   "base_sha": "de8a4efa10152df80b65a54252bcf0888cc899fca2771f30ec2ef861bc291366",
+   "differs": false,
+   "flag": false,
+   "newest_confirmed": false,
+   "newest_seq": 1000,
+   "newest_sha": "de8a4efa10152df80b65a54252bcf0888cc899fca2771f30ec2ef861bc291366",
+   "pre_writer_seq": null,
+   "reviewed": true,
+   "upload_rule": "newest",
+   "uploaded_seq": 1000,
+   "uploaded_sha": "de8a4efa10152df80b65a54252bcf0888cc899fca2771f30ec2ef861bc291366",
+   "would_anchor_first": false
+  }
+ },
+ "task_id": "f6256ced469ff1f834e1b9c300e9051e764f812708dbb808b67bae89720f01dc",
+ "task_type": "repository_patch_v1",
+ "workspace": {
+  "compressed_size_bytes": 4385011,
+  "expanded_size_bytes": 19773440,
+  "file": "workspace.tar.zst",
+  "note": "archived",
+  "sha256": "18b955e3ce0f10881f3d4eca48b9f57a92ab655385c4f2e2797a09ebc225978c"
+ }
+}

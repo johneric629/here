@@ -1,0 +1,329 @@
+{
+ "archive_version": 1,
+ "archived_at": 1796468271,
+ "challenge_id": "c20c156921ec4ef78e61d7bc3797b309",
+ "expires_at": 1796468462,
+ "hotkeys": [
+  {
+   "candidate_seq": 1001,
+   "hotkey": "5CUPrcNh9D1HPv5QwrAZECQmV7NXoFnGccSzWFXVjX1BqPHA",
+   "note": "verified: ",
+   "submission_bytes": 22261,
+   "submission_file": "submission.patch",
+   "submission_max_bytes": 1048576,
+   "submission_sha256": "6abe45cb7290e120127f5c06b352e7300017775402b31bc4cec61bb8e9a19a90",
+   "submission_upload_id": "JqMj9XzEZgRMmBWGOnYszd_4HpqvB0cb",
+   "trajectory_bytes": 3146758,
+   "trajectory_file": "trajectory.json",
+   "trajectory_max_bytes": 134217728,
+   "trajectory_sha256": "a3576361d08d972725d6dc0a718eada2f96ceb3d74a47ba17b4775265558edcc",
+   "trajectory_upload_id": "6kPWHw0BiWTu1oZEru4JNDBM0h6ppsPk",
+   "uid": 84,
+   "uploaded": true
+  }
+ ],
+ "identity": {
+  "authoring_version": "bulk-author-v2",
+  "execution_profile_id": "repo-polyglot-v1",
+  "instruction": "Add a new feature to this repository: Portable, revision-checked pipeline checkpoints.\n\nAdd opt-in serial checkpoint execution to ExecutionEngine, with isolated retries, bounded execution, deterministic resume validation, and a portable JSON checkpoint store.\n\nPublic interface: ExecutionEngine.execute_checkpointed(self, pipeline, data=None, *, store, run_id, resume=False, max_steps=None) -> ExecutionResult; CheckpointStore(), read(run_id), compare_and_set(run_id, checkpoint, *, expected_revision), export_json(), and CheckpointStore.from_json(payload). Export CheckpointStore and CheckpointError from semantica.pipeline. Codec functions are available from semantica.pipeline.checkpoint_codec.\n\nThe design and exact behavior are documented in docs/guides/pipeline-checkpoints.md (already in the repository). Implement the feature so that it follows this description, the documentation and the public interface exactly; tests will exercise the public interface described there. Keep the rest of the project's behavior unchanged. Python 3.12 (image interpreter), offline. Run project code with PYTHONPATH=/work:/work/src; no packages can be installed.",
+  "patch_format": "unified_diff_v1",
+  "primary_language": "python",
+  "schema_version": 1,
+  "task_kind": "feature",
+  "task_type": "repository_patch_v1",
+  "verifier_policy": "command-gold-digest-v1",
+  "verifier_sha256": "ef4f59f47556cec7255fc1b727bbe39f5671782139c6834e2b7d1215c38bcf45",
+  "working_directory": ".",
+  "workspace_sha256": "887e8a6e896d445dc8048b728d7fcae9d386bceaea5b7bbd7d718ff67d931d84"
+ },
+ "pool": [
+  {
+   "bytes": 22261,
+   "note": "verified: ",
+   "rank": 3,
+   "seq": 1001,
+   "sha256": "6abe45cb7290e120127f5c06b352e7300017775402b31bc4cec61bb8e9a19a90",
+   "status": "verified"
+  },
+  {
+   "bytes": 21849,
+   "note": "verified: ",
+   "rank": 3,
+   "seq": 1000,
+   "sha256": "f4850adea495ea596aa33ba92a7ca9d7d03d4d2730a7f9cf741463abec4289a9",
+   "status": "verified"
+  }
+ ],
+ "solve": {
+  "cost_usd": 9.88761,
+  "errors": [],
+  "model_calls": 20,
+  "model_name": "claude-opus-5-5",
+  "model_provider": "claude-cli",
+  "pristine": {
+   "runs": 3,
+   "seconds": 6.04554171487689,
+   "skipped": 0,
+   "weak": 0
+  },
+  "review": {
+   "adjudication_capped": 0,
+   "adjudication_outcome": "",
+   "adjudications": 0,
+   "ambiguous": 0,
+   "checklist_codes": 16,
+   "checklist_edges": 27,
+   "checklist_orders": 5,
+   "checklist_outcomes": 14,
+   "checks_superseded": 0,
+   "completion_tokens": 47279,
+   "cost_usd": 1.587454,
+   "docs_bytes": 30518,
+   "eligible": true,
+   "findings": 2,
+   "late_effort_adjudications": 0,
+   "late_effort_reviews": 1,
+   "own_check_notes": 0,
+   "probe_cost_usd": 0.0,
+   "probe_failed": 0,
+   "probe_passed": 0,
+   "probe_runs": 0,
+   "probe_skipped": "",
+   "prompt_tokens": 85941,
+   "rejected_after_review": 0,
+   "rounds": 2,
+   "seconds": 435.17970529198647,
+   "selftest_refusals": 0,
+   "setup_tmp_notes": 0,
+   "skipped": "",
+   "superseded_quote_in_finding": 0,
+   "untested": 20
+  },
+  "round_error": "",
+  "seconds": 1002.6,
+  "spec_act": {
+   "adjudications": 1,
+   "ambiguous": 0,
+   "box_notes": [],
+   "box_parts": [],
+   "box_queue_wait_s": 0.0,
+   "box_runs": 2,
+   "build_fails": 0,
+   "build_labels": [],
+   "computed_got": 0,
+   "computed_mismatch": 0,
+   "confirmed": 0,
+   "cost_usd": 0.15714,
+   "early": {
+    "cancelled": 0,
+    "discarded_changed": 0,
+    "discarded_cost_usd": 0.0,
+    "joined_j1": 2,
+    "joined_j2": 0,
+    "launched": 2,
+    "merged_messages": 0,
+    "not_joined": 0,
+    "unjoined_recorded": 0,
+    "wait_s": 0.0
+   },
+   "enabled": true,
+   "env_modules": [],
+   "env_notes": 0,
+   "failures_sent": 2,
+   "feedback_turns": 0,
+   "late": 0,
+   "late_left": [],
+   "no_computed": 0,
+   "no_source": 0,
+   "not_confirmed": [],
+   "outcome": "no quoted consistent failure",
+   "pre_writer_seq": null,
+   "rejected": 2,
+   "sources_excerpt": 2,
+   "sources_sent": 2,
+   "timing": [
+    {
+     "adj_s": 9.3,
+     "box_s": 30.3,
+     "early": true,
+     "seq": 1000,
+     "start_left": 698.9,
+     "used": true
+    },
+    {
+     "adj_s": null,
+     "box_s": 30.6,
+     "early": true,
+     "seq": 1001,
+     "start_left": 286.8,
+     "used": false
+    }
+   ],
+   "unclear": 0,
+   "writer_confirmed": [],
+   "writer_wait_s": 0.0
+  },
+  "spec_shadow": {
+   "answer_bytes": 79519,
+   "answer_tokens": 88930,
+   "box": "ran (acting run)",
+   "box_seconds": null,
+   "cost_lower_bound": false,
+   "coverage": {
+    "by_kind": {
+     "example": [
+      12,
+      9
+     ],
+     "row": [
+      21,
+      21
+     ],
+     "sentence": [
+      191,
+      110
+     ]
+    },
+    "covered": 140,
+    "gap_found": 84,
+    "gap_items": 40,
+    "ms": 37.1,
+    "programs": 2,
+    "units": 224
+   },
+   "effort": "high",
+   "enabled": true,
+   "env_modules": [],
+   "env_notes": 0,
+   "failed": 2,
+   "failed_quoted": 2,
+   "failed_unquoted": 0,
+   "files": 2,
+   "finished": 6,
+   "flaky": 0,
+   "parts": [
+    {
+     "answer_bytes": 37536,
+     "answer_tokens": 37585,
+     "cost_lower_bound": false,
+     "files": 1,
+     "part": "1/2",
+     "recorded": "model_turn",
+     "request_bytes": 40395,
+     "reserve_bytes": 1014116,
+     "status": "written",
+     "thinking_tokens": 18965,
+     "writer_cost_usd": 0.86859,
+     "writer_error": "",
+     "writer_seconds": 289.4,
+     "written_left_s": 842.0
+    },
+    {
+     "answer_bytes": 41983,
+     "answer_tokens": 51345,
+     "cost_lower_bound": false,
+     "files": 1,
+     "part": "2/2",
+     "recorded": "model_turn",
+     "request_bytes": 40440,
+     "reserve_bytes": 1014176,
+     "status": "written",
+     "thinking_tokens": 31179,
+     "writer_cost_usd": 1.14434,
+     "writer_error": "",
+     "writer_seconds": 416.6,
+     "written_left_s": 714.8
+    }
+   ],
+   "passed": 317,
+   "prompt_sha": "c96ef2bcf83c",
+   "quoted": [
+    {
+     "id": "p1:export_decodable",
+     "quote": "The result is valid input to `decode_checkpoint`."
+    },
+    {
+     "id": "p1:fromjson_independent",
+     "quote": "The returned store shares no state with the source store or with `payload`."
+    }
+   ],
+   "recorded": "model_turn",
+   "request_bytes": 80835,
+   "reserve_bytes": 2028292,
+   "runs": 6,
+   "slot_waits": 0,
+   "status": "written",
+   "thinking_tokens": 50144,
+   "writer_cost_usd": 2.01293,
+   "writer_error": "",
+   "writer_parts": 2,
+   "writer_seconds": 416.6,
+   "written_left_s": 714.8
+  },
+  "stopped_because": "verified",
+  "timings": {
+   "baseline_s": 0.99,
+   "extraction_s": 0.78,
+   "first_verified_left_s": 698.9,
+   "slow_notes": 0,
+   "slow_notes_shown": 0,
+   "started_at": 1796467268.6,
+   "verify_queue_wait_s": 0.0,
+   "verify_runs": [
+    {
+     "checks": 2,
+     "outcome": "verified",
+     "queue_wait_s": 0.0,
+     "seconds": 7.5,
+     "slow": false
+    },
+    {
+     "checks": 2,
+     "outcome": "verified",
+     "queue_wait_s": 0.0,
+     "seconds": 7.8,
+     "slow": false
+    },
+    {
+     "checks": 2,
+     "outcome": "verified",
+     "queue_wait_s": 0.0,
+     "seconds": 7.9,
+     "slow": false
+    }
+   ]
+  },
+  "tool_calls": 20,
+  "upload": {
+   "act": true,
+   "act_base_seq": null,
+   "act_base_sha": "",
+   "act_would_guard": false,
+   "anchor_rank": 3,
+   "anchor_seq": 1000,
+   "anchor_sha": "f4850adea495ea596aa33ba92a7ca9d7d03d4d2730a7f9cf741463abec4289a9",
+   "base_seq": 1000,
+   "base_sha": "f4850adea495ea596aa33ba92a7ca9d7d03d4d2730a7f9cf741463abec4289a9",
+   "differs": true,
+   "flag": false,
+   "newest_confirmed": false,
+   "newest_seq": 1001,
+   "newest_sha": "6abe45cb7290e120127f5c06b352e7300017775402b31bc4cec61bb8e9a19a90",
+   "pre_writer_seq": null,
+   "reviewed": true,
+   "upload_rule": "newest",
+   "uploaded_seq": 1001,
+   "uploaded_sha": "6abe45cb7290e120127f5c06b352e7300017775402b31bc4cec61bb8e9a19a90",
+   "would_anchor_first": true
+  }
+ },
+ "task_id": "4dd56174e84045c4c12f56362091117044e86deafba0df61fb935ad0bf9ed49a",
+ "task_type": "repository_patch_v1",
+ "workspace": {
+  "compressed_size_bytes": 14316692,
+  "expanded_size_bytes": 34754560,
+  "file": "workspace.tar.zst",
+  "note": "archived",
+  "sha256": "887e8a6e896d445dc8048b728d7fcae9d386bceaea5b7bbd7d718ff67d931d84"
+ }
+}

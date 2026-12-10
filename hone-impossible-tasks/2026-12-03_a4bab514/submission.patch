@@ -1,0 +1,568 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index de129ec2ceaa1e77cab696cad672b0a3ca84413d..077a7ec21ef7bbeafd58bc6ee349e13697d8d9fe 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -20,6 +20,8 @@ from gettext import ngettext
+ from itertools import repeat
+ from types import TracebackType
+ 
++from .default_layers import _NAME_RE as _LAYER_NAME_RE
++from .default_layers import DefaultLayers
+ from . import types
+ from ._utils import FLAG_NEEDS_VALUE
+ from ._utils import UNSET
+@@ -355,6 +357,7 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        default_layers: DefaultLayers | None = None,
+     ) -> None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -513,6 +516,29 @@ class Context:
+         self._param_default_explicit = {}
+         self._exit_stack = ExitStack()
+ 
++        if default_layers is not None and not isinstance(
++            default_layers, DefaultLayers
++        ):
++            raise TypeError("'default_layers' must be a DefaultLayers instance.")
++
++        if default_layers is None and parent is not None:
++            default_layers = getattr(parent, "_default_layers", None)
++
++        self._default_layers: DefaultLayers | None = default_layers
++
++        if parent is None:
++            self._default_layer_path: tuple[str, ...] = ()
++        else:
++            segment = (
++                info_name if info_name is not None else getattr(command, "name", None)
++            )
++            self._default_layer_path = tuple(
++                getattr(parent, "_default_layer_path", ())
++            ) + (str(segment) if segment is not None else "",)
++
++        if default_layers is not None:
++            self._validate_default_layers()
++
+     @property
+     def protected_args(self) -> list[str]:
+         import warnings
+@@ -758,6 +784,79 @@ class Context:
+             self.obj = rv = object_type()
+         return rv
+ 
++    @property
++    def default_layers(self) -> DefaultLayers | None:
++        """The :class:`~click.default_layers.DefaultLayers` store used by
++        this context, or ``None``.
++        """
++        return self._default_layers
++
++    @property
++    def default_layer_path(self) -> tuple[str, ...]:
++        """The command path this context resolves layer defaults against."""
++        return self._default_layer_path
++
++    def default_report(self) -> t.Any:
++        """Return the provenance report of the default layers of this
++        context, captured at :attr:`default_layer_path`.
++        """
++        from .default_reports import capture_defaults
++
++        return capture_defaults(self._default_layers, self._default_layer_path)
++
++    def _validate_default_layers(self) -> None:
++        """Check that every configured layer name is a parameter of the
++        command, before any parsing happens.
++
++        :meta private:
++        """
++        store = self._default_layers
++
++        if store is None or any(not seg for seg in self._default_layer_path):
++            return
++
++        configured = store.names(self._default_layer_path)
++
++        if not configured:
++            return
++
++        known = {
++            param.name
++            for param in self.command.get_params(self)
++            if param.name is not None
++        }
++
++        for name in configured:
++            if name not in known:
++                raise ValueError(
++                    f"Default layers configure the parameter {name!r}, but the"
++                    f" command at path {self._default_layer_path!r} has no such"
++                    " parameter."
++                )
++
++    def _lookup_layer_default(self, name: str | None) -> t.Any:
++        """Resolve ``name`` against the default layers.
++
++        Returns ``None`` if the layers do not configure the parameter,
++        otherwise the :class:`~click.default_layers.DefaultResolution`.
++
++        :meta private:
++        """
++        store = self._default_layers
++
++        if store is None or name is None or _LAYER_NAME_RE.fullmatch(name) is None:
++            return None
++
++        if any(not segment for segment in self._default_layer_path):
++            return None
++
++        resolution = store.resolve(self._default_layer_path, name)
++
++        if resolution.state == "missing":
++            return None
++
++        return resolution
++
+     def _default_map_has(self, name: str | None) -> bool:
+         """Check if :attr:`default_map` contains a real value for ``name``.
+ 
+@@ -2468,7 +2567,15 @@ class Parameter(ABC):
+         value = ctx.lookup_default(self.name, call=False)
+ 
+         if value is None and not ctx._default_map_has(self.name):
+-            value = self.default
++            resolution = ctx._lookup_layer_default(self.name)
++
++            if resolution is None:
++                value = self.default
++            elif resolution.state == "masked":
++                # MASK hides the parameter's own default entirely.
++                value = UNSET
++            else:
++                value = resolution.value
+ 
+         if call and callable(value):
+             value = value()
+@@ -2752,6 +2859,16 @@ class Parameter(ABC):
+         with augment_usage_errors(ctx, param=self):
+             value, source = self.consume_value(ctx, opts)
+ 
++            # A parameter whose default was masked by the default layers and
++            # that got no value from anywhere else reports no source at all.
++            masked_missing = False
++
++            if value is UNSET and source == ParameterSource.DEFAULT:
++                resolution = ctx._lookup_layer_default(self.name)
++                masked_missing = (
++                    resolution is not None and resolution.state == "masked"
++                )
++
+             # Record the source before processing so eager callbacks and type
+             # conversion can inspect it. Restored after arbitration if this
+             # option loses a feature-switch group.
+@@ -2813,6 +2930,9 @@ class Parameter(ABC):
+         # the provisional source recorded before process_value so downstream
+         # lookups don't return ``None``.
+ 
++        if masked_missing and is_winner and self.name is not None:
++            ctx._parameter_source.pop(self.name, None)
++
+         return value, args
+ 
+     def get_help_record(self, ctx: Context) -> tuple[str, str] | None:
+diff --git a/src/click/default_layers.py b/src/click/default_layers.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..812b585bb7d721f174a7bb3e9a487497924a9b22
+--- /dev/null
++++ b/src/click/default_layers.py
+@@ -0,0 +1,302 @@
++"""Mutable, ordered layers of parameter defaults addressed by command path.
++
++See ``docs/layered-defaults.md`` for the full description.
++"""
++
++from __future__ import annotations
++
++import re
++import typing as t
++
++__all__ = ["MASK", "DefaultLayers", "DefaultResolution"]
++
++_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
++
++
++class _MaskType:
++    """Type of the :data:`MASK` identity sentinel."""
++
++    __slots__ = ()
++    _instance: _MaskType | None = None
++
++    def __new__(cls) -> _MaskType:
++        if cls._instance is None:
++            cls._instance = super().__new__(cls)
++        return cls._instance
++
++    def __repr__(self) -> str:
++        return "MASK"
++
++    def __copy__(self) -> _MaskType:
++        return self
++
++    def __deepcopy__(self, memo: t.Any) -> _MaskType:
++        return self
++
++    def __reduce__(self) -> str:
++        return "MASK"
++
++
++#: Sentinel used as a layer value to hide every lower priority default.
++MASK = _MaskType()
++
++_EXIT = object()
++
++
++def _check_scalar(value: t.Any) -> t.Any:
++    tp = type(value)
++
++    if value is None or tp is bool or tp is int or tp is str:
++        return value
++
++    if tp is float:
++        if value != value or value in (float("inf"), float("-inf")):
++            raise ValueError("Non-finite floats are not allowed in default layers.")
++        return value
++
++    if value is MASK or callable(value):
++        raise TypeError(
++            "MASK and callables are only allowed as the entire value of a parameter."
++        )
++
++    raise TypeError(f"Unsupported value of type {tp.__name__!r} in a default layer.")
++
++
++def _copy_literal(root: t.Any) -> t.Any:
++    """Validate and recursively copy a literal tree without recursion."""
++    out: list[t.Any] = [None]
++    active: set[int] = set()
++    stack: list[tuple[t.Any, t.Any, t.Any]] = [(root, out, 0)]
++
++    while stack:
++        value, target, key = stack.pop()
++
++        if value is _EXIT:
++            active.discard(target)
++            continue
++
++        tp = type(value)
++
++        if tp is list:
++            vid = id(value)
++            if vid in active:
++                raise ValueError("Cyclic containers are not allowed in default layers.")
++            new_list: list[t.Any] = [None] * len(value)
++            target[key] = new_list
++            active.add(vid)
++            stack.append((_EXIT, vid, None))
++            for index in range(len(value) - 1, -1, -1):
++                stack.append((value[index], new_list, index))
++        elif tp is dict:
++            vid = id(value)
++            if vid in active:
++                raise ValueError("Cyclic containers are not allowed in default layers.")
++            new_dict: dict[str, t.Any] = {}
++            items = list(value.items())
++            for k, _ in items:
++                if type(k) is not str:
++                    raise TypeError("Dictionary keys in default layers must be strings.")
++                new_dict[k] = None
++            target[key] = new_dict
++            active.add(vid)
++            stack.append((_EXIT, vid, None))
++            for k, v in reversed(items):
++                stack.append((v, new_dict, k))
++        else:
++            target[key] = _check_scalar(value)
++
++    return out[0]
++
++
++def _copy_raw(value: t.Any) -> t.Any:
++    """Copy a complete parameter value: MASK and callables keep identity."""
++    if value is MASK:
++        return value
++
++    if type(value) not in (list, dict) and callable(value):
++        return value
++
++    return _copy_literal(value)
++
++
++def _check_name(name: t.Any) -> str:
++    if not isinstance(name, str):
++        raise TypeError("Parameter names must be strings.")
++    if _NAME_RE.fullmatch(name) is None:
++        raise ValueError(f"Invalid parameter name {name!r}.")
++    return str(name)
++
++
++def _check_path(path: t.Any) -> tuple[str, ...]:
++    if not isinstance(path, tuple):
++        raise TypeError("A command path must be a tuple of strings.")
++    result = []
++    for segment in path:
++        if not isinstance(segment, str):
++            raise TypeError("Command path segments must be strings.")
++        if not segment:
++            raise ValueError("Command path segments must not be empty.")
++        result.append(str(segment))
++    return tuple(result)
++
++
++def _check_selector(selector: t.Any) -> tuple[str, ...]:
++    if not isinstance(selector, tuple):
++        raise TypeError("A selector must be a tuple of strings.")
++    result = []
++    last = len(selector) - 1
++    for index, segment in enumerate(selector):
++        if not isinstance(segment, str):
++            raise TypeError("Selector segments must be strings.")
++        if not segment:
++            raise ValueError("Selector segments must not be empty.")
++        if segment == "**" and index != last:
++            raise ValueError("'**' is only allowed as the final selector segment.")
++        result.append(str(segment))
++    return tuple(result)
++
++
++def _matches(selector: tuple[str, ...], path: tuple[str, ...]) -> bool:
++    if selector and selector[-1] == "**":
++        prefix = selector[:-1]
++        if len(path) < len(prefix):
++            return False
++    else:
++        prefix = selector
++        if len(path) != len(prefix):
++            return False
++
++    for sel, seg in zip(prefix, path):
++        if sel != "*" and sel != seg:
++            return False
++
++    return True
++
++
++def _specificity(selector: tuple[str, ...]) -> tuple[int, int]:
++    literal = sum(1 for s in selector if s not in ("*", "**"))
++    length = len(selector) - 1 if selector and selector[-1] == "**" else len(selector)
++    return literal, length
++
++
++class DefaultResolution:
++    """The result of :meth:`DefaultLayers.resolve`. Read-only."""
++
++    __slots__ = ("_state", "_value", "_layer", "_selector")
++
++    def __init__(
++        self,
++        state: str,
++        value: t.Any = None,
++        layer: str | None = None,
++        selector: tuple[str, ...] | None = None,
++    ) -> None:
++        self._state = state
++        self._value = value
++        self._layer = layer
++        self._selector = selector
++
++    @property
++    def state(self) -> str:
++        return self._state
++
++    @property
++    def value(self) -> t.Any:
++        return self._value
++
++    @property
++    def layer(self) -> str | None:
++        return self._layer
++
++    @property
++    def selector(self) -> tuple[str, ...] | None:
++        return self._selector
++
++    def __repr__(self) -> str:
++        return (
++            f"DefaultResolution(state={self._state!r}, value={self._value!r},"
++            f" layer={self._layer!r}, selector={self._selector!r})"
++        )
++
++
++class DefaultLayers:
++    """An ordered, mutable collection of named default layers."""
++
++    def __init__(self) -> None:
++        # Insertion order is priority order, oldest (lowest) first.
++        self._layers: dict[
++            str, tuple[tuple[tuple[str, ...], dict[str, t.Any]], ...]
++        ] = {}
++        self._revision = 0
++
++    @property
++    def revision(self) -> int:
++        return self._revision
++
++    def __repr__(self) -> str:
++        return f"<DefaultLayers revision={self._revision} layers={list(self._layers)!r}>"
++
++    def set_layer(self, name: str, rules: t.Any) -> None:
++        if not isinstance(name, str):
++            raise TypeError("Layer names must be strings.")
++        if not name:
++            raise ValueError("Layer names must not be empty.")
++        if not isinstance(rules, (list, tuple)):
++            raise TypeError("Rules must be a list or tuple of pairs.")
++
++        new_rules = []
++        for rule in list(rules):
++            if not isinstance(rule, (list, tuple)) or len(rule) != 2:
++                raise TypeError("Each rule must be a (selector, values) pair.")
++            selector, values = rule[0], rule[1]
++            selector = _check_selector(selector)
++            if type(values) is not dict:
++                raise TypeError("Rule values must be a plain dict.")
++            new_values: dict[str, t.Any] = {}
++            for key, value in list(values.items()):
++                key = _check_name(key)
++                new_values[key] = _copy_raw(value)
++            new_rules.append((selector, new_values))
++
++        self._layers[str(name)] = tuple(new_rules)
++        self._revision += 1
++
++    def remove_layer(self, name: str) -> bool:
++        if not isinstance(name, str):
++            raise TypeError("Layer names must be strings.")
++        if not name:
++            raise ValueError("Layer names must not be empty.")
++        if name not in self._layers:
++            return False
++        del self._layers[name]
++        self._revision += 1
++        return True
++
++    def names(self, path: tuple[str, ...] = ()) -> tuple[str, ...]:
++        path = _check_path(path)
++        found: set[str] = set()
++        for rules in self._layers.values():
++            for selector, values in rules:
++                if _matches(selector, path):
++                    found.update(values)
++        return tuple(sorted(found))
++
++    def resolve(self, path: tuple[str, ...], name: str) -> DefaultResolution:
++        path = _check_path(path)
++        name = _check_name(name)
++
++        for layer_name in reversed(list(self._layers)):
++            best: tuple[t.Any, ...] | None = None
++            for index, (selector, values) in enumerate(self._layers[layer_name]):
++                if name not in values or not _matches(selector, path):
++                    continue
++                key = (*_specificity(selector), index)
++                if best is None or key > best[0]:
++                    best = (key, selector, values[name])
++            if best is not None:
++                _, selector, raw = best
++                if raw is MASK:
++                    return DefaultResolution("masked", MASK, layer_name, selector)
++                return DefaultResolution("value", _copy_raw(raw), layer_name, selector)
++
++        return DefaultResolution("missing")
+diff --git a/src/click/default_reports.py b/src/click/default_reports.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..9aa3c349634c21dccb58123eab5270e1771973f0
+--- /dev/null
++++ b/src/click/default_reports.py
+@@ -0,0 +1,79 @@
++"""Detached, deterministic provenance reports for :mod:`click.default_layers`."""
++
++from __future__ import annotations
++
++import json
++import typing as t
++
++from .default_layers import _check_path
++from .default_layers import _copy_literal
++from .default_layers import DefaultLayers
++
++__all__ = ["DefaultReport", "capture_defaults"]
++
++
++class DefaultReport:
++    """A captured snapshot of default layers for one command path."""
++
++    __slots__ = ("_data",)
++
++    def __init__(self, data: dict[str, t.Any]) -> None:
++        self._data = data
++
++    def to_dict(self) -> dict[str, t.Any]:
++        return _copy_literal(self._data)  # type: ignore[no-any-return]
++
++    def to_json(self) -> str:
++        return json.dumps(
++            self.to_dict(),
++            ensure_ascii=False,
++            sort_keys=True,
++            separators=(",", ":"),
++            allow_nan=False,
++        )
++
++    def __repr__(self) -> str:
++        return f"<DefaultReport {self.to_json()}>"
++
++
++def capture_defaults(
++    layers: DefaultLayers | None, path: tuple[str, ...] = ()
++) -> DefaultReport:
++    """Capture the state of ``layers`` for the concrete command ``path``."""
++    if layers is not None and not isinstance(layers, DefaultLayers):
++        raise TypeError("'layers' must be a DefaultLayers instance or None.")
++
++    path = _check_path(path)
++    entries: list[dict[str, t.Any]] = []
++
++    if layers is None:
++        return DefaultReport({"revision": None, "path": list(path), "entries": entries})
++
++    revision = layers.revision
++
++    for name in layers.names(path):
++        resolution = layers.resolve(path, name)
++        if resolution.state == "missing":
++            continue
++        if resolution.state == "masked":
++            envelope: dict[str, t.Any] = {"kind": "masked"}
++        elif callable(resolution.value) and type(resolution.value) not in (
++            list,
++            dict,
++        ):
++            envelope = {"kind": "factory"}
++        else:
++            envelope = {"kind": "literal", "data": resolution.value}
++        selector = resolution.selector
++        entries.append(
++            {
++                "name": name,
++                "state": resolution.state,
++                "layer": resolution.layer,
++                "selector": list(selector) if selector is not None else None,
++                "value": envelope,
++            }
++        )
++
++    data = {"revision": revision, "path": list(path), "entries": entries}
++    return DefaultReport(_copy_literal(data))

@@ -1,0 +1,7 @@
+# bcc55b4d — Revision-pinned literal text replacements for Google Docs
+Verdict: UNPROVEN (nobody passed, but we never really tried it)
+Score: 0/111 check lines
+Why: Our miner submitted an EMPTY patch (0 bytes): the model call was refused 3 times ("safeguards_flagged") and the fallback timed out twice, so the solve ran out of time with nothing. 0 of 78 other miners passed, but we have no attempt to compare, and the spec looks clear. So the probe crashed on import because our submission contains none of the required modules (no `gdocs/managers/replacement_compiler.py`, `replacement_plan.py` or `replacement_preview.py`, and no `compile_replacements` anywhere). The spec tells solvers the exact import paths, so this is not an unstated dependency.
+Mismatches:
+- All 111 lines — OUR BUG: probe imports `gdocs.managers.replacement_compiler.{ReplacementError, compile_replacements}`, `replacement_plan.ReplacementPlan`, `replacement_preview.render_replacement_plan`. Spec section 1.1 "Required imports" lists all four lines verbatim, and 1.2 gives the module file paths. The only code in the workspace that mentions them is the doc and the probe.
+- Not checked: whether all 111 cases are derivable. A spot check of the trickiest ones (case folding with ß, ligatures, dotted İ) shows the spec states full `str.casefold()` plus "both ends on a character boundary" (section 3.4), so they look decidable. No gold-vs-spec conflict found, but without a working implementation the other 110 lines cannot be compared.

@@ -1,0 +1,90 @@
+OBS error-vocabulary: {"base":true,"code":"CP_VALUE","message":"invalid value","text":"CP_VALUE: invalid value","validation":true}
+OBS canonical-unicode: "{\"a\":[true,1,1.0,false,null,-0.0],\"e\u0301\":\"\\u0000\",\"z\":\"line\\n\\t\\\"\\\\\",\"\u00e9\":\"\ud83d\ude00\"}"
+OBS integer-boundaries: {"canonical":"[-9223372036854775808,9223372036854775807]","type":"list"}
+OBS repeated-reference: "[{\"items\":[\"shared\"]},{\"items\":[\"shared\"]}]"
+OBS scalar-depth-limit: "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]"
+OBS beyond-depth-limit: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS cycle-direct: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS cycle-indirect: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS integer-overflow: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS integer-underflow: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS float-infinity: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS float-negative-infinity: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS float-nan: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS surrogate-value: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS surrogate-key: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS nonstring-key: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS boolean-key: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS tuple-value: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS bytes-value: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS ordered-mapping: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS text-subclass: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS integer-subclass: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS list-subclass: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS text-key-subclass: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS whitespace-input: {"canonical":"{\"a\":true,\"z\":1}","type":"dict"}
+OBS escaped-pair: {"canonical":"\"\ud83d\ude00\"","type":"str"}
+OBS distinct-unicode-keys: {"canonical":"{\"e\u0301\":2,\"\u00e9\":1}","type":"dict"}
+OBS duplicate-escaped-key: {"error":"CP_JSON","text":"CP_JSON: invalid JSON"}
+OBS duplicate-nested-key: {"error":"CP_JSON","text":"CP_JSON: invalid JSON"}
+OBS nonstandard-nan: {"error":"CP_JSON","text":"CP_JSON: invalid JSON"}
+OBS nonstandard-infinity: {"error":"CP_JSON","text":"CP_JSON: invalid JSON"}
+OBS overflow-number: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS overflow-integer: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS escaped-surrogate: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS trailing-data: {"error":"CP_JSON","text":"CP_JSON: invalid JSON"}
+OBS empty-json: {"error":"CP_JSON","text":"CP_JSON: invalid JSON"}
+OBS trailing-comma: {"error":"CP_JSON","text":"CP_JSON: invalid JSON"}
+OBS bom-text: {"error":"CP_ENCODING","text":"CP_ENCODING: UTF-8 BOM is not permitted"}
+OBS bom-bytes: {"error":"CP_ENCODING","text":"CP_ENCODING: UTF-8 BOM is not permitted"}
+OBS invalid-byte-offset: {"error":"CP_ENCODING","text":"CP_ENCODING: invalid UTF-8 at byte 6"}
+OBS encoding-before-bom: {"error":"CP_ENCODING","text":"CP_ENCODING: invalid UTF-8 at byte 3"}
+OBS encoding-before-json: {"error":"CP_ENCODING","text":"CP_ENCODING: invalid UTF-8 at byte 8"}
+OBS decoder-bytearray: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS decoder-text-subclass: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS decoder-none: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS parser-deep-nesting: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS store-invalid-encoding: {"error":"CP_ENCODING","text":"CP_ENCODING: invalid UTF-8 at byte 6"}
+OBS import-extra-key: {"error":"CP_SCHEMA","text":"CP_SCHEMA: invalid checkpoint document"}
+OBS import-boolean-version: {"error":"CP_SCHEMA","text":"CP_SCHEMA: invalid checkpoint document"}
+OBS import-duplicate-runs: {"error":"CP_SCHEMA","text":"CP_SCHEMA: invalid checkpoint document"}
+OBS import-boolean-revision: {"error":"CP_SCHEMA","text":"CP_SCHEMA: invalid checkpoint document"}
+OBS import-json-duplicate: {"error":"CP_JSON","text":"CP_JSON: invalid JSON"}
+OBS store-detached-roundtrip: {"assigned":3,"assigned_again":4,"original_revision":4,"restored_items":[{"v":1}],"restored_revision":3,"still_detached":[{"v":1}]}
+OBS store-unicode-identities: {"case_revisions":[3,3],"runs":[{"revision":3,"run_id":" a ","text":"Cafe\u0301"},{"revision":3,"run_id":"Stra\u00dfe","text":"Cafe\u0301"},{"revision":3,"run_id":"Z","text":"Cafe\u0301"},{"revision":3,"run_id":"strasse","text":"Cafe\u0301"}]}
+OBS store-stale-write: {"error":"CP_CONFLICT","revision":3,"token":"new"}
+OBS bounded-portable-resume: {"calls":["first","independent","tail"],"results":[{"errors":[],"metrics":{"steps_executed":0,"steps_failed":0},"success":true},{"errors":[],"metrics":{"steps_executed":1,"steps_failed":0},"success":true},{"errors":[],"metrics":{"steps_executed":1,"steps_failed":0},"success":true},{"errors":[],"metrics":{"steps_executed":1,"steps_failed":0},"output":["first","independent","tail"],"success":true},{"errors":[],"metrics":{"steps_executed":0,"steps_failed":0},"output":["first","independent","tail"],"success":true}],"revision":4}
+OBS empty-plan-completion: {"errors":[],"metrics":{"steps_executed":0,"steps_failed":0},"output":{"start":[1]},"success":true}
+OBS handlerless-passthrough: {"errors":[],"metrics":{"steps_executed":1,"steps_failed":0},"output":[1,true,null],"success":true}
+OBS configured-handler: {"errors":[],"metrics":{"steps_executed":1,"steps_failed":0},"output":21,"success":true}
+OBS restart-protects-progress: {"calls":[],"error":"CP_CONFLICT","revision":1}
+OBS rebound-handler: {"errors":[],"metrics":{"steps_executed":1,"steps_failed":0},"output":111,"success":true}
+OBS changed-step-config: {"error":"CP_MISMATCH","text":"CP_MISMATCH: pipeline definition changed"}
+OBS changed-pipeline-name: {"error":"CP_MISMATCH","text":"CP_MISMATCH: pipeline definition changed"}
+OBS changed-step-type: {"error":"CP_MISMATCH","text":"CP_MISMATCH: pipeline definition changed"}
+OBS changed-parallel-flag: {"error":"CP_MISMATCH","text":"CP_MISMATCH: pipeline definition changed"}
+OBS changed-dependencies: {"error":"CP_MISMATCH","text":"CP_MISMATCH: pipeline definition changed"}
+OBS changed-declaration-order: {"error":"CP_MISMATCH","text":"CP_MISMATCH: pipeline definition changed"}
+OBS option-store-type: {"error":"CP_OPTIONS","text":"CP_OPTIONS: invalid checkpoint options"}
+OBS option-resume-integer: {"error":"CP_OPTIONS","text":"CP_OPTIONS: invalid checkpoint options"}
+OBS option-bound-boolean: {"error":"CP_OPTIONS","text":"CP_OPTIONS: invalid checkpoint options"}
+OBS option-bound-negative: {"error":"CP_OPTIONS","text":"CP_OPTIONS: invalid checkpoint options"}
+OBS option-bound-float: {"error":"CP_OPTIONS","text":"CP_OPTIONS: invalid checkpoint options"}
+OBS resume-missing-run: {"error":"CP_MISSING","text":"CP_MISSING: checkpoint not found"}
+OBS invalid-initial-data: {"error":"CP_VALUE","text":"CP_VALUE: invalid value"}
+OBS invalid-pipeline-object: {"error":"CP_PLAN","text":"CP_PLAN: invalid checkpoint pipeline"}
+OBS duplicate-step-names: {"error":"CP_PLAN","text":"CP_PLAN: invalid checkpoint pipeline"}
+OBS unknown-dependency: {"error":"CP_PLAN","text":"CP_PLAN: invalid checkpoint pipeline"}
+OBS circular-dependencies: {"error":"CP_PLAN","text":"CP_PLAN: invalid checkpoint pipeline"}
+OBS invalid-plan-value: {"error":"CP_PLAN","text":"CP_PLAN: invalid checkpoint pipeline"}
+OBS retry-input-isolation: {"calls":[0,1],"result":{"errors":[],"metrics":{"steps_executed":1,"steps_failed":0},"output":{"items":["x","x"]},"success":true},"revision":2,"source":{"items":[]}}
+OBS per-step-retry-budgets: {"counts":{"a":2,"b":2},"result":{"errors":[],"metrics":{"steps_executed":2,"steps_failed":0},"output":["a","b"],"success":true}}
+OBS failed-step-resume: {"before":2,"calls":["first","broken","broken","broken","broken","repaired"],"done":{"errors":[],"metrics":{"steps_executed":1,"steps_failed":0},"output":["first","repaired"],"success":true},"failed":{"errors":["handler exploded"],"metrics":{"steps_executed":1,"steps_failed":1},"success":false}}
+OBS handler-checkpoint-exception: {"before":2,"calls":["first","broken","broken","broken","broken","repaired"],"done":{"errors":[],"metrics":{"steps_executed":1,"steps_failed":0},"output":["first","repaired"],"success":true},"failed":{"errors":["CP_VALUE: invalid value"],"metrics":{"steps_executed":1,"steps_failed":1},"success":false}}
+OBS output-domain-validation: {"calls":["invalid"],"outcome":{"error":"CP_VALUE"},"revision":1}
+OBS post-handler-revision-conflict: {"calls":["ran"],"outcome":{"error":"CP_CONFLICT"},"revision":2}
+OBS resume-invalid-version: {"error":"CP_SCHEMA","text":"CP_SCHEMA: invalid checkpoint document"}
+OBS resume-invalid-status: {"error":"CP_SCHEMA","text":"CP_SCHEMA: invalid checkpoint document"}
+OBS resume-invalid-prefix: {"error":"CP_SCHEMA","text":"CP_SCHEMA: invalid checkpoint document"}
+OBS resume-nonsequential-index: {"error":"CP_SCHEMA","text":"CP_SCHEMA: invalid checkpoint document"}
+exit: 0

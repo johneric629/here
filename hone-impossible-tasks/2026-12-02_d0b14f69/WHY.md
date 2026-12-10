@@ -1,0 +1,8 @@
+# d0b14f69 — NLTK routed stemming (StemRouter / StemLedger / StemStream)
+Verdict: IMPOSSIBLE (task defect)
+Score: 155/170 check lines (15 differ)
+Why: Gold's `configuration()` fills in every algorithm option default (e.g. `min:0`, `to_lowercase:true`); the spec never says that. Two checkpoint-validation cases also depend on unstated strictness. The spec's example 10.6 is a separate, harmless typo.
+Mismatches:
+- normalization-policy, adapter-porter-martin/extended, adapter-german-sensitive, adapter-lancaster-plain, configuration-isolation, bounded-replay-order, receipt-isolation, ledger-roundtrip, mixed-physical-lines, bytewise-checkpoint-continuation, retained-ledger-branch-isolation, checkpoint-closed-history — HIDDEN: gold `options` is e.g. `{"mode":"NLTK_EXTENSIONS","to_lowercase":true}` or `{"case_insensitive":false}` when the route gave none. Spec 4.3: `options` default `{}`; 4.1 only says `"options": {...} # keys sorted`; 4.4 lists defaults only as the algorithm's behaviour. Nothing says defaults are written into the canonical configuration.
+- ledger-checkpoint-noncanonical-language, ledger-checkpoint-record-default-missing — UNDERDETERMINED: gold rejects a stored receipt with language `EN` or with `meta` omitted (error `checkpoint`). Spec 5.7 only says "each record must satisfy section 5.2", and 5.2/5.3 let `meta` be omitted (default `{}`) and say apply canonicalises language. 5.2 does say language "must be a canonical name", the only hint.
+- Note on 10.6: the example writes `b'cafés'`; in a bytes literal `é` stays 6 literal characters, so line 3 is 49 bytes, not the 45 the comments show (31..76). The doc example is wrong against its own code but is not what the probe checks.

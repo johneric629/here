@@ -1,0 +1,796 @@
+diff --git a/internal/ircserver/ircserver.go b/internal/ircserver/ircserver.go
+index 772d9cb2dc76d38b82c2a0d5cb7e157d2ad5e076..b8bb833e769cf4231d7a67b7cbc16d58afafa7c6 100644
+--- a/internal/ircserver/ircserver.go
++++ b/internal/ircserver/ircserver.go
+@@ -218,6 +218,9 @@ type IRCServer struct {
+ 	// nickname is handy to implement IRC commands efficiently.
+ 	nicks map[lcNick]*Session
+ 
++	// watch holds the WATCHLOG state per owner session.
++	watch map[robust.Id]*watchState
++
+ 	// channels is a map containing the properties of every known channel (e.g.
+ 	// topic or modes), keyed by the lower-case channel name (e.g.
+ 	// ChanToLower(“#robustirc”)).
+@@ -314,6 +317,7 @@ func (i *IRCServer) deleteSessionLocked(s *Session, msgid uint64) {
+ 	// QUIT reply) and that function might still need access to the session to
+ 	// determine where the reply should be sent to.
+ 	s.deleted = true
++	delete(i.watch, s.Id)
+ }
+ 
+ // ExpireSessions returns DeleteSession robust.Messages for all sessions
+@@ -425,6 +429,15 @@ func (i *IRCServer) Banned(remoteAddr string) string {
+ func (i *IRCServer) ProcessMessage(msg *robust.Message, ircmsg *irc.Message) *Replyctx {
+ 	i.sessionsMu.Lock()
+ 	defer i.sessionsMu.Unlock()
++	i.watchDiscardIneligible()
++	before := i.watchBefore()
++	reply := i.processMessageLocked(msg, ircmsg)
++	i.watchDiscardIneligible()
++	i.watchDeliver(before, reply)
++	return reply
++}
++
++func (i *IRCServer) processMessageLocked(msg *robust.Message, ircmsg *irc.Message) *Replyctx {
+ 
+ 	// alias for convenience
+ 	s := i.sessions[msg.Session]
+@@ -519,11 +532,13 @@ func (i *IRCServer) MaybeDeleteSession(session robust.Id) {
+ 			for id, session := range i.sessions {
+ 				if session.deleted {
+ 					delete(i.sessions, id)
++					delete(i.watch, id)
+ 				}
+ 			}
+ 		}
+ 		if s.deleted {
+ 			delete(i.sessions, session)
++			delete(i.watch, session)
+ 		}
+ 	}
+ }
+diff --git a/internal/ircserver/serialize.go b/internal/ircserver/serialize.go
+index 3193a3eb90b6acf036517f870b917f3875094dfd..320975cf6566fa043720cdfa5c0276cd72fabd7c 100644
+--- a/internal/ircserver/serialize.go
++++ b/internal/ircserver/serialize.go
+@@ -164,7 +164,11 @@ func (i *IRCServer) Marshal(lastIncludedIndex uint64) ([]byte, error) {
+ 		Config:            config,
+ 		LastIncludedIndex: lastIncludedIndex,
+ 	}
+-	return proto.Marshal(&snapshot)
++	data, err := proto.Marshal(&snapshot)
++	if err != nil {
++		return nil, err
++	}
++	return watchAppendProtoField(data, i.watchEncodeAll()), nil
+ }
+ 
+ // Unmarshal treats |data| as a protobuf-encoded snapshot of IRCServer
+@@ -334,5 +338,15 @@ func (i *IRCServer) Unmarshal(data []byte) (uint64, error) {
+ 	if i.Config.Banned == nil {
+ 		i.Config.Banned = make(map[string]string)
+ 	}
++	wpayload, wfound, werr := watchExtractProtoField(data)
++	if werr != nil {
++		return 0, werr
++	}
++	i.watch = nil
++	if wfound {
++		if werr := i.watchDecodeAll(wpayload); werr != nil {
++			return 0, werr
++		}
++	}
+ 	return snapshot.LastIncludedIndex, nil
+ }
+diff --git a/internal/ircserver/watch.go b/internal/ircserver/watch.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..b386dff114cdc1ec29e449cd5960bda2e1b6dbee
+--- /dev/null
++++ b/internal/ircserver/watch.go
+@@ -0,0 +1,705 @@
++package ircserver
++
++import (
++	"encoding/binary"
++	"errors"
++	"math"
++	"sort"
++	"strconv"
++	"strings"
++
++	"github.com/robustirc/robustirc/internal/robust"
++	"gopkg.in/sorcix/irc.v2"
++)
++
++// WatchEvent is a single presence event of one subscribed nickname.
++type WatchEvent struct {
++	Seq    uint64 `json:"seq"`    // sequence number within the owner's journal, starting at 1
++	Nick   string `json:"nick"`   // stored spelling of the subscription
++	Online bool   `json:"online"` // true = ON, false = OFF
++}
++
++// WatchPage is the result of a cursor based read of a watch journal.
++type WatchPage struct {
++	Events  []WatchEvent `json:"events"`  // retained events in ascending sequence order
++	Next    uint64       `json:"next"`    // cursor to use as "after" in a follow-up read
++	Through uint64       `json:"through"` // the requested "through", echoed
++	Floor   uint64       `json:"floor"`   // greatest sequence number no longer retained
++	More    bool         `json:"more"`    // true if the requested range has more events
++}
++
++var (
++	// ErrWatchUnavailable means the caller may not own watch state (UNAVAILABLE).
++	ErrWatchUnavailable = errors.New("watchlog: session may not own watch state")
++	// ErrWatchSyntax means an unknown operation, wrong arity or bad number (SYNTAX).
++	ErrWatchSyntax = errors.New("watchlog: syntax error")
++	// ErrWatchBadNick means an empty list component or invalid nickname (BADNICK).
++	ErrWatchBadNick = errors.New("watchlog: invalid nickname")
++	// ErrWatchLimit means the addition would exceed 32 subscriptions (LIMIT).
++	ErrWatchLimit = errors.New("watchlog: too many subscriptions")
++	// ErrWatchCursor means an acknowledgement beyond the newest event (CURSOR).
++	ErrWatchCursor = errors.New("watchlog: acknowledgement beyond newest event")
++	// ErrWatchFuture means a read cursor beyond the newest event (FUTURE).
++	ErrWatchFuture = errors.New("watchlog: read cursor beyond newest event")
++	// ErrWatchRange means a read range with after > through (RANGE).
++	ErrWatchRange = errors.New("watchlog: after > through")
++	// ErrWatchGap means the requested events are no longer retained (GAP).
++	ErrWatchGap = errors.New("watchlog: events no longer retained")
++	// ErrWatchCorrupt means the watch state of a snapshot cannot be parsed.
++	ErrWatchCorrupt = errors.New("watchlog: corrupt snapshot state")
++)
++
++type watchSubscription struct {
++	name string
++	key  lcNick
++}
++
++type watchState struct {
++	subs        []watchSubscription
++	events      []WatchEvent
++	head, floor uint64
++}
++
++type watchPresence struct {
++	occupant robust.Id
++	online   bool
++}
++
++type watchSnapshot struct {
++	subs     map[robust.Id][]watchSubscription
++	presence map[lcNick]watchPresence
++}
++
++const (
++	watchMaxSubscriptions = 32
++	watchRetainEvents     = 64
++	watchSeqMax           = math.MaxUint64
++)
++
++const watchReplyEvent, watchReplyComplete, watchReplyEntry, watchReplyError, watchReplyPage = "760", "761", "762", "763", "764"
++const watchProtoField = 1000
++
++func init() {
++	Commands["WATCHLOG"] = &ircCommand{
++		Func:      (*IRCServer).cmdWatchlog,
++		MinParams: 0,
++	}
++}
++
++func watchOccupies(s *Session) bool {
++	return s != nil && !s.deleted && !s.Server && (s.loggedIn || s.Id.Reply != 0)
++}
++
++func watchEligibleOwner(s *Session) bool {
++	return s != nil && !s.deleted && s.loggedIn && !s.Server && s.Id.Reply == 0
++}
++
++func (i *IRCServer) watchOccupant(key lcNick) (*Session, watchPresence) {
++	s := i.nicks[key]
++	if !watchOccupies(s) {
++		return nil, watchPresence{}
++	}
++	return s, watchPresence{occupant: s.Id, online: true}
++}
++
++func (i *IRCServer) watchDiscardIneligible() {
++	for id := range i.watch {
++		if !watchEligibleOwner(i.sessions[id]) {
++			delete(i.watch, id)
++		}
++	}
++}
++
++func watchLess(a, b robust.Id) bool {
++	if a.Id != b.Id {
++		return a.Id < b.Id
++	}
++	return a.Reply < b.Reply
++}
++
++func (i *IRCServer) watchStateOf(owner robust.Id) *watchState {
++	return i.watch[owner]
++}
++
++func (i *IRCServer) watchHasKey(owner robust.Id, name string) bool {
++	st := i.watch[owner]
++	if st == nil {
++		return false
++	}
++	key := NickToLower(name)
++	for _, sub := range st.subs {
++		if sub.key == key {
++			return true
++		}
++	}
++	return false
++}
++
++func (i *IRCServer) watchSubCount(owner robust.Id) int {
++	if st := i.watch[owner]; st != nil {
++		return len(st.subs)
++	}
++	return 0
++}
++
++func (i *IRCServer) watchSubNames(owner robust.Id) []string {
++	st := i.watch[owner]
++	if st == nil || len(st.subs) == 0 {
++		return nil
++	}
++	names := make([]string, 0, len(st.subs))
++	for _, sub := range st.subs {
++		names = append(names, sub.name)
++	}
++	return names
++}
++
++func (i *IRCServer) watchCounters(owner robust.Id) (head, floor uint64) {
++	if st := i.watch[owner]; st != nil {
++		return st.head, st.floor
++	}
++	return 0, 0
++}
++
++func (i *IRCServer) watchEvents(owner robust.Id) []WatchEvent {
++	st := i.watch[owner]
++	if st == nil || len(st.events) == 0 {
++		return nil
++	}
++	return append([]WatchEvent(nil), st.events...)
++}
++
++func (i *IRCServer) watchSaturated(owner robust.Id) bool {
++	head, _ := i.watchCounters(owner)
++	return head == watchSeqMax
++}
++
++// watchRecord records (and delivers) one event for the owner |s|.
++func (i *IRCServer) watchRecord(s *Session, reply *Replyctx, name string, online bool) {
++	st := i.watch[s.Id]
++	if st == nil {
++		return
++	}
++	if st.head == watchSeqMax {
++		return
++	}
++	st.head++
++	ev := WatchEvent{Seq: st.head, Nick: name, Online: online}
++	st.events = append(st.events, ev)
++	for len(st.events) > watchRetainEvents {
++		st.floor = st.events[0].Seq
++		st.events = append([]WatchEvent(nil), st.events[1:]...)
++	}
++	i.watchSendEvent(s, reply, ev)
++}
++
++// watchAdd appends a subscription, records its initial event and delivers it
++// to the owner. It reports false (a no-op) for an equivalent active name.
++func (i *IRCServer) watchAdd(owner *Session, reply *Replyctx, name string) bool {
++	if i.watchHasKey(owner.Id, name) {
++		return false
++	}
++	if i.watch == nil {
++		i.watch = make(map[robust.Id]*watchState)
++	}
++	st := i.watch[owner.Id]
++	if st == nil {
++		st = &watchState{}
++		i.watch[owner.Id] = st
++	}
++	key := NickToLower(name)
++	st.subs = append(st.subs, watchSubscription{name: name, key: key})
++	_, p := i.watchOccupant(key)
++	i.watchRecord(owner, reply, name, p.online)
++	return true
++}
++
++func (i *IRCServer) watchRemoveSub(owner robust.Id, name string) {
++	st := i.watch[owner]
++	if st == nil {
++		return
++	}
++	key := NickToLower(name)
++	for idx, sub := range st.subs {
++		if sub.key == key {
++			st.subs = append(st.subs[:idx:idx], st.subs[idx+1:]...)
++			return
++		}
++	}
++}
++
++func (i *IRCServer) watchClearSubs(owner robust.Id) {
++	if st := i.watch[owner]; st != nil {
++		st.subs = nil
++	}
++}
++
++func (i *IRCServer) watchAck(owner robust.Id, seq uint64) error {
++	head, floor := i.watchCounters(owner)
++	if seq > head {
++		return ErrWatchCursor
++	}
++	if seq <= floor {
++		return nil
++	}
++	st := i.watch[owner]
++	kept := make([]WatchEvent, 0, len(st.events))
++	for _, ev := range st.events {
++		if ev.Seq > seq {
++			kept = append(kept, ev)
++		}
++	}
++	st.events = kept
++	st.floor = seq
++	return nil
++}
++
++func (i *IRCServer) watchRead(owner robust.Id, after, through uint64, limit int) (WatchPage, error) {
++	head, floor := i.watchCounters(owner)
++	if after > through {
++		return WatchPage{}, ErrWatchRange
++	}
++	if after > head {
++		return WatchPage{}, ErrWatchFuture
++	}
++	if after < floor {
++		return WatchPage{}, ErrWatchGap
++	}
++	page := WatchPage{Events: []WatchEvent{}, Next: after, Through: through, Floor: floor}
++	if st := i.watch[owner]; st != nil {
++		for _, ev := range st.events {
++			if ev.Seq <= after || ev.Seq > through {
++				continue
++			}
++			if limit > 0 && len(page.Events) >= limit {
++				page.More = true
++				break
++			}
++			page.Events = append(page.Events, ev)
++			page.Next = ev.Seq
++		}
++	}
++	return page, nil
++}
++
++// ReadWatch returns the retained watch events of the session |id| with
++// after < Seq <= through, oldest first, at most |limit| of them.
++func (i *IRCServer) ReadWatch(id robust.Id, after, through uint64, limit int) (WatchPage, error) {
++	i.sessionsMu.Lock()
++	defer i.sessionsMu.Unlock()
++	if s, ok := i.sessions[id]; ok && !watchEligibleOwner(s) {
++		return WatchPage{}, ErrWatchUnavailable
++	}
++	return i.watchRead(id, after, through, limit)
++}
++
++func (i *IRCServer) watchBefore() *watchSnapshot {
++	var snap *watchSnapshot
++	for id, st := range i.watch {
++		if len(st.subs) == 0 {
++			continue
++		}
++		if snap == nil {
++			snap = &watchSnapshot{
++				subs:     make(map[robust.Id][]watchSubscription),
++				presence: make(map[lcNick]watchPresence),
++			}
++		}
++		snap.subs[id] = append([]watchSubscription(nil), st.subs...)
++		for _, sub := range st.subs {
++			if _, ok := snap.presence[sub.key]; !ok {
++				_, p := i.watchOccupant(sub.key)
++				snap.presence[sub.key] = p
++			}
++		}
++	}
++	return snap
++}
++
++func (i *IRCServer) watchDeliver(before *watchSnapshot, reply *Replyctx) {
++	if before == nil {
++		return
++	}
++	owners := make([]robust.Id, 0, len(before.subs))
++	for id := range before.subs {
++		owners = append(owners, id)
++	}
++	sort.Slice(owners, func(a, b int) bool { return watchLess(owners[a], owners[b]) })
++	for _, id := range owners {
++		st := i.watch[id]
++		s := i.sessions[id]
++		if st == nil || !watchEligibleOwner(s) {
++			continue
++		}
++		active := make(map[lcNick]string, len(st.subs))
++		for _, sub := range st.subs {
++			active[sub.key] = sub.name
++		}
++		var offs, ons []string
++		for _, sub := range before.subs[id] {
++			name, ok := active[sub.key]
++			if !ok {
++				continue
++			}
++			b := before.presence[sub.key]
++			_, a := i.watchOccupant(sub.key)
++			if b.online && (!a.online || a.occupant != b.occupant) {
++				offs = append(offs, name)
++			}
++			if a.online && (!b.online || a.occupant != b.occupant) {
++				ons = append(ons, name)
++			}
++		}
++		for _, name := range offs {
++			i.watchRecord(s, reply, name, false)
++		}
++		for _, name := range ons {
++			i.watchRecord(s, reply, name, true)
++		}
++	}
++}
++
++func (i *IRCServer) watchSendEvent(s *Session, reply *Replyctx, ev WatchEvent) {
++	state := "OFF"
++	if ev.Online {
++		state = "ON"
++	}
++	i.sendUser(s, reply, &irc.Message{
++		Prefix:  i.ServerPrefix,
++		Command: watchReplyEvent,
++		Params:  []string{s.Nick, strconv.FormatUint(ev.Seq, 10), ev.Nick, state, "Watch event"},
++	})
++}
++
++func watchErrCode(err error) string {
++	switch err {
++	case ErrWatchUnavailable:
++		return "UNAVAILABLE"
++	case ErrWatchBadNick:
++		return "BADNICK"
++	case ErrWatchLimit:
++		return "LIMIT"
++	case ErrWatchCursor:
++		return "CURSOR"
++	case ErrWatchFuture:
++		return "FUTURE"
++	case ErrWatchRange:
++		return "RANGE"
++	case ErrWatchGap:
++		return "GAP"
++	}
++	return "SYNTAX"
++}
++
++func watchParseNum(s string) (uint64, bool) {
++	if s == "" {
++		return 0, false
++	}
++	for idx := 0; idx < len(s); idx++ {
++		if s[idx] < '0' || s[idx] > '9' {
++			return 0, false
++		}
++	}
++	v, err := strconv.ParseUint(s, 10, 64)
++	return v, err == nil
++}
++
++func (i *IRCServer) cmdWatchlog(s *Session, reply *Replyctx, msg *irc.Message) {
++	if err := i.watchCommand(s, reply, msg.Params); err != nil {
++		i.sendUser(s, reply, &irc.Message{
++			Prefix:  i.ServerPrefix,
++			Command: watchReplyError,
++			Params:  []string{s.Nick, watchErrCode(err), "Watch error"},
++		})
++	}
++}
++
++func (i *IRCServer) watchCommand(s *Session, reply *Replyctx, p []string) error {
++	if !watchEligibleOwner(s) {
++		return ErrWatchUnavailable
++	}
++	if len(p) == 0 {
++		return ErrWatchSyntax
++	}
++	op := p[0]
++	if len(op) == 1 && op[0] >= 'a' && op[0] <= 'z' {
++		op = strings.ToUpper(op)
++	}
++	want := 0
++	switch op {
++	case "+", "-", "A":
++		want = 2
++	case "C", "L":
++		want = 1
++	case "R":
++		want = 4
++	default:
++		return ErrWatchSyntax
++	}
++	if len(p) != want {
++		return ErrWatchSyntax
++	}
++	switch op {
++	case "+", "-":
++		names := strings.Split(p[1], ",")
++		for _, n := range names {
++			if n == "" || !IsValidNickname(n) {
++				return ErrWatchBadNick
++			}
++		}
++		if op == "+" {
++			seen := make(map[lcNick]bool)
++			var uniq []string
++			count := i.watchSubCount(s.Id)
++			for _, n := range names {
++				k := NickToLower(n)
++				if seen[k] {
++					continue
++				}
++				seen[k] = true
++				uniq = append(uniq, n)
++				if !i.watchHasKey(s.Id, n) {
++					count++
++				}
++			}
++			if count > watchMaxSubscriptions {
++				return ErrWatchLimit
++			}
++			for _, n := range uniq {
++				i.watchAdd(s, reply, n)
++			}
++		} else {
++			for _, n := range names {
++				i.watchRemoveSub(s.Id, n)
++			}
++		}
++	case "C":
++		i.watchClearSubs(s.Id)
++	case "L":
++		for _, n := range i.watchSubNames(s.Id) {
++			i.sendUser(s, reply, &irc.Message{
++				Prefix:  i.ServerPrefix,
++				Command: watchReplyEntry,
++				Params:  []string{s.Nick, n, "Watch entry"},
++			})
++		}
++	case "A":
++		seq, ok := watchParseNum(p[1])
++		if !ok {
++			return ErrWatchSyntax
++		}
++		if err := i.watchAck(s.Id, seq); err != nil {
++			return err
++		}
++	case "R":
++		after, ok1 := watchParseNum(p[1])
++		through, ok2 := watchParseNum(p[2])
++		limit, ok3 := watchParseNum(p[3])
++		if !ok1 || !ok2 || !ok3 || limit > math.MaxInt {
++			return ErrWatchSyntax
++		}
++		page, err := i.watchRead(s.Id, after, through, int(limit))
++		if err != nil {
++			return err
++		}
++		for _, ev := range page.Events {
++			i.watchSendEvent(s, reply, ev)
++		}
++		more := "0"
++		if page.More {
++			more = "1"
++		}
++		i.sendUser(s, reply, &irc.Message{
++			Prefix:  i.ServerPrefix,
++			Command: watchReplyPage,
++			Params: []string{s.Nick, strconv.FormatUint(page.Next, 10),
++				strconv.FormatUint(page.Through, 10), strconv.FormatUint(page.Floor, 10), more, "Watch page"},
++		})
++		return nil
++	}
++	head, floor := i.watchCounters(s.Id)
++	i.sendUser(s, reply, &irc.Message{
++		Prefix:  i.ServerPrefix,
++		Command: watchReplyComplete,
++		Params:  []string{s.Nick, op, strconv.FormatUint(head, 10), strconv.FormatUint(floor, 10), "Watch complete"},
++	})
++	return nil
++}
++
++func watchPutUvarint(b []byte, v uint64) []byte {
++	var t [binary.MaxVarintLen64]byte
++	n := binary.PutUvarint(t[:], v)
++	return append(b, t[:n]...)
++}
++
++func watchPutString(b []byte, s string) []byte {
++	b = watchPutUvarint(b, uint64(len(s)))
++	return append(b, s...)
++}
++
++func (i *IRCServer) watchEncodeAll() []byte {
++	if len(i.watch) == 0 {
++		return nil
++	}
++	owners := make([]robust.Id, 0, len(i.watch))
++	for id := range i.watch {
++		owners = append(owners, id)
++	}
++	sort.Slice(owners, func(a, b int) bool { return watchLess(owners[a], owners[b]) })
++	var b []byte
++	b = watchPutUvarint(b, uint64(len(owners)))
++	for _, id := range owners {
++		st := i.watch[id]
++		b = watchPutUvarint(b, id.Id)
++		b = watchPutUvarint(b, id.Reply)
++		b = watchPutUvarint(b, uint64(len(st.subs)))
++		for _, sub := range st.subs {
++			b = watchPutString(b, sub.name)
++		}
++		b = watchPutUvarint(b, st.head)
++		b = watchPutUvarint(b, st.floor)
++		b = watchPutUvarint(b, uint64(len(st.events)))
++		for _, ev := range st.events {
++			b = watchPutUvarint(b, ev.Seq)
++			b = watchPutString(b, ev.Nick)
++			if ev.Online {
++				b = append(b, 1)
++			} else {
++				b = append(b, 0)
++			}
++		}
++	}
++	return b
++}
++
++type watchDecoder struct {
++	data []byte
++	ok   bool
++}
++
++func (d *watchDecoder) uvarint() uint64 {
++	if !d.ok {
++		return 0
++	}
++	v, n := binary.Uvarint(d.data)
++	if n <= 0 {
++		d.ok = false
++		return 0
++	}
++	d.data = d.data[n:]
++	return v
++}
++
++func (d *watchDecoder) str() string {
++	l := d.uvarint()
++	if !d.ok || l > uint64(len(d.data)) {
++		d.ok = false
++		return ""
++	}
++	s := string(d.data[:l])
++	d.data = d.data[l:]
++	return s
++}
++
++func (i *IRCServer) watchDecodeAll(data []byte) error {
++	result := make(map[robust.Id]*watchState)
++	if len(data) == 0 {
++		i.watch = result
++		return nil
++	}
++	d := &watchDecoder{data: data, ok: true}
++	count := d.uvarint()
++	var prev robust.Id
++	for n := uint64(0); d.ok && n < count; n++ {
++		id := robust.Id{Id: d.uvarint(), Reply: d.uvarint()}
++		if n > 0 && !watchLess(prev, id) {
++			return ErrWatchCorrupt
++		}
++		prev = id
++		st := &watchState{}
++		nsubs := d.uvarint()
++		for k := uint64(0); d.ok && k < nsubs; k++ {
++			name := d.str()
++			key := NickToLower(name)
++			st.subs = append(st.subs, watchSubscription{name: name, key: key})
++		}
++		st.head = d.uvarint()
++		st.floor = d.uvarint()
++		nev := d.uvarint()
++		if !d.ok {
++			return ErrWatchCorrupt
++		}
++		for k := uint64(0); d.ok && k < nev; k++ {
++			seq := d.uvarint()
++			nick := d.str()
++			if !d.ok || len(d.data) < 1 || d.data[0] > 1 {
++				return ErrWatchCorrupt
++			}
++			st.events = append(st.events, WatchEvent{Seq: seq, Nick: nick, Online: d.data[0] == 1})
++			d.data = d.data[1:]
++		}
++		result[id] = st
++	}
++	if !d.ok || len(d.data) != 0 {
++		return ErrWatchCorrupt
++	}
++	i.watch = result
++	return nil
++}
++
++func watchAppendProtoField(data, payload []byte) []byte {
++	if len(payload) == 0 {
++		return data
++	}
++	data = watchPutUvarint(data, uint64(watchProtoField)<<3|2)
++	data = watchPutUvarint(data, uint64(len(payload)))
++	return append(data, payload...)
++}
++
++func watchExtractProtoField(data []byte) (payload []byte, found bool, err error) {
++	pos := 0
++	for pos < len(data) {
++		tag, n := binary.Uvarint(data[pos:])
++		if n <= 0 {
++			return nil, false, ErrWatchCorrupt
++		}
++		pos += n
++		field, wt := tag>>3, tag&7
++		if field == watchProtoField && wt != 2 {
++			return nil, false, ErrWatchCorrupt
++		}
++		switch wt {
++		case 0:
++			_, n := binary.Uvarint(data[pos:])
++			if n <= 0 {
++				return nil, false, ErrWatchCorrupt
++			}
++			pos += n
++		case 1, 5:
++			size := 8
++			if wt == 5 {
++				size = 4
++			}
++			if len(data)-pos < size {
++				return nil, false, ErrWatchCorrupt
++			}
++			pos += size
++		case 2:
++			l, n := binary.Uvarint(data[pos:])
++			if n <= 0 {
++				return nil, false, ErrWatchCorrupt
++			}
++			pos += n
++			if l > uint64(len(data)-pos) {
++				return nil, false, ErrWatchCorrupt
++			}
++			if field == watchProtoField {
++				payload, found = data[pos:pos+int(l)], true
++			}
++			pos += int(l)
++		default:
++			return nil, false, ErrWatchCorrupt
++		}
++	}
++	return payload, found, nil
++}

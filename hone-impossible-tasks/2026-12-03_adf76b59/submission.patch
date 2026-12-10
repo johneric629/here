@@ -1,0 +1,603 @@
+diff --git a/ts/lib/pose-journal-codec.ts b/ts/lib/pose-journal-codec.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..2c62ff78d5e61b020012365647f720dc53b364a8
+--- /dev/null
++++ b/ts/lib/pose-journal-codec.ts
+@@ -0,0 +1,93 @@
++/**
++ * Checkpoint codec and recorded-move export for PoseJournal.
++ * See docs/source/SDK/pose-journal.md.
++ */
++import { PoseJournal, PoseJournalError, hasOnlyKeys, isDataObject, isTimestamp } from './pose-journal.js';
++import { createSampler, parseMaxAge } from './pose-journal-view.js';
++
++export const MAX_EXPORT_SAMPLES = 10000;
++export const DEFAULT_EXPORT_STEP_MS = 20;
++export const DEFAULT_EXPORT_DESCRIPTION = 'pose recording';
++const MAX_EXPORT_STEP_MS = 60000;
++
++export type MoveExportOptions = {
++    startMs: number;
++    endMs: number;
++    stepMs?: number;
++    maxAgeMs?: number;
++    description?: string;
++};
++
++export type RecordedPoseTarget = { head: number[][]; antennas: number[]; body_yaw: number };
++
++export type RecordedPoseMove = {
++    description: string;
++    time: number[];
++    set_target_data: RecordedPoseTarget[];
++};
++
++export function encodePoseJournal(journal: PoseJournal): string {
++    if (!(journal instanceof PoseJournal)) throw new PoseJournalError('INVALID_INPUT');
++    return JSON.stringify(journal.snapshot());
++}
++
++export function decodePoseJournal(text: string): PoseJournal {
++    if (typeof text !== 'string') throw new PoseJournalError('INVALID_INPUT');
++    let parsed: unknown;
++    try {
++        parsed = JSON.parse(text);
++    } catch {
++        throw new PoseJournalError('FORMAT');
++    }
++    return PoseJournal.fromSnapshot(parsed);
++}
++
++const EXPORT_KEYS = ['startMs', 'endMs', 'stepMs', 'maxAgeMs', 'description'];
++
++export function exportPoseMove(journal: PoseJournal, options: MoveExportOptions): RecordedPoseMove {
++    if (!(journal instanceof PoseJournal)) throw new PoseJournalError('INVALID_INPUT');
++    if (!isDataObject(options) || !hasOnlyKeys(options, EXPORT_KEYS)) throw new PoseJournalError('INVALID_INPUT');
++    const o = options as Record<string, unknown>;
++    if (!isTimestamp(o.startMs) || !isTimestamp(o.endMs)) throw new PoseJournalError('INVALID_INPUT');
++    const startMs = o.startMs === 0 ? 0 : (o.startMs as number);
++    const endMs = o.endMs as number;
++    if (!(startMs < endMs)) throw new PoseJournalError('INVALID_INPUT');
++    let stepMs = DEFAULT_EXPORT_STEP_MS;
++    if (o.stepMs !== undefined) {
++        const v = o.stepMs;
++        if (!isTimestamp(v) || v < 1 || v > MAX_EXPORT_STEP_MS) throw new PoseJournalError('INVALID_INPUT');
++        stepMs = v;
++    }
++    const maxAgeMs = parseMaxAge(o.maxAgeMs === undefined ? undefined : { maxAgeMs: o.maxAgeMs });
++    let description = DEFAULT_EXPORT_DESCRIPTION;
++    if (o.description !== undefined) {
++        if (typeof o.description !== 'string') throw new PoseJournalError('INVALID_INPUT');
++        description = o.description;
++    }
++
++    const span = endMs - startMs;
++    const onGrid = Math.floor(span / stepMs) + 1;
++    const count = onGrid + (startMs + (onGrid - 1) * stepMs < endMs ? 1 : 0);
++    if (count > MAX_EXPORT_SAMPLES) throw new PoseJournalError('CAPACITY');
++
++    const frames = journal.snapshot().frames;
++    for (const f of frames) {
++        if (f.reset && f.atMs > startMs && f.atMs <= endMs) throw new PoseJournalError('DISCONTINUITY');
++    }
++
++    const sample = createSampler(frames);
++    const time: number[] = [];
++    const set_target_data: RecordedPoseTarget[] = [];
++    for (let k = 0; k < count; k++) {
++        const ts = k < onGrid ? startMs + k * stepMs : endMs;
++        const pose = sample(ts, maxAgeMs);
++        const h = pose.head;
++        time.push((ts - startMs) / 1000);
++        set_target_data.push({
++            head: [h.slice(0, 4), h.slice(4, 8), h.slice(8, 12), h.slice(12, 16)],
++            antennas: [...pose.antennas],
++            body_yaw: pose.body_yaw,
++        });
++    }
++    return { description, time, set_target_data };
++}
+diff --git a/ts/lib/pose-journal-view.ts b/ts/lib/pose-journal-view.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..66b2e8994734933fed9eedb790cc42e3c8796ada
+--- /dev/null
++++ b/ts/lib/pose-journal-view.ts
+@@ -0,0 +1,200 @@
++/**
++ * Revision-aware sampling view and live capture for PoseJournal.
++ * See docs/source/SDK/pose-journal.md.
++ */
++import { POSE_CHANNELS, PoseJournal, PoseJournalError, hasOnlyKeys, isDataObject, isTimestamp } from './pose-journal.js';
++import type { JournalFrame, PoseChannel, PosePatch } from './pose-journal.js';
++
++export const DEFAULT_MAX_AGE_MS = 250;
++
++export type PoseValue = { head: number[]; antennas: number[]; body_yaw: number };
++export type SampleOptions = { maxAgeMs?: number };
++
++export interface PoseSource {
++    addEventListener(type: string, listener: (event: Event) => void): void;
++    removeEventListener(type: string, listener: (event: Event) => void): void;
++    subscribePose(): boolean;
++    unsubscribePose(): boolean;
++}
++
++export type PoseCaptureOptions = { journal?: PoseJournal; now?: () => number };
++
++export interface PoseCapture {
++    readonly journal: PoseJournal;
++    readonly lastError: PoseJournalError | null;
++    stop(): void;
++}
++
++/** @internal Parses SampleOptions; returns maxAgeMs. */
++export function parseMaxAge(options: unknown): number {
++    if (options === undefined) return DEFAULT_MAX_AGE_MS;
++    if (!isDataObject(options) || !hasOnlyKeys(options, ['maxAgeMs'])) throw new PoseJournalError('INVALID_INPUT');
++    const v = options.maxAgeMs;
++    if (v === undefined) return DEFAULT_MAX_AGE_MS;
++    if (!isTimestamp(v)) throw new PoseJournalError('INVALID_INPUT');
++    return v === 0 ? 0 : v;
++}
++
++/** @internal Zero-order-hold sampler over a fixed frame list (fastest with non-decreasing t). */
++export function createSampler(frames: readonly JournalFrame[]): (t: number, maxAgeMs: number) => PoseValue {
++    let idx = 0;
++    let lastT = -1;
++    let vals: Record<PoseChannel, number[] | number | null> = { head: null, antennas: null, body_yaw: null };
++    let held: Record<PoseChannel, number> = { head: 0, antennas: 0, body_yaw: 0 };
++    const restart = () => {
++        idx = 0;
++        vals = { head: null, antennas: null, body_yaw: null };
++        held = { head: 0, antennas: 0, body_yaw: 0 };
++    };
++    return (t, maxAgeMs) => {
++        const first = frames[0];
++        if (!first) throw new PoseJournalError('EMPTY');
++        if (t < first.atMs) throw new PoseJournalError('BEFORE_START');
++        if (t < lastT) restart();
++        lastT = t;
++        while (idx < frames.length && (frames[idx] as JournalFrame).atMs <= t) {
++            const f = frames[idx++] as JournalFrame;
++            if (f.reset) for (const ch of POSE_CHANNELS) vals[ch] = null;
++            const p: PosePatch = f.patch;
++            for (const ch of POSE_CHANNELS) {
++                if (!(ch in p)) continue;
++                const v = p[ch];
++                if (v === undefined) continue;
++                vals[ch] = v;
++                if (v !== null) held[ch] = f.atMs;
++            }
++        }
++        const missing = POSE_CHANNELS.filter((ch) => vals[ch] === null);
++        if (missing.length) throw new PoseJournalError('MISSING', missing);
++        const stale = POSE_CHANNELS.filter((ch) => t - held[ch] > maxAgeMs);
++        if (stale.length) throw new PoseJournalError('STALE', stale);
++        return {
++            head: [...(vals.head as number[])],
++            antennas: [...(vals.antennas as number[])],
++            body_yaw: vals.body_yaw as number,
++        };
++    };
++}
++
++export class PoseJournalView {
++    readonly journal: PoseJournal;
++    #cacheRevision = -1;
++    #cacheSize = -1;
++    #frames: JournalFrame[] = [];
++
++    constructor(journal: PoseJournal) {
++        if (!(journal instanceof PoseJournal)) throw new PoseJournalError('INVALID_INPUT');
++        this.journal = journal;
++    }
++
++    sample(atMs: number, options?: SampleOptions): PoseValue {
++        if (!isTimestamp(atMs)) throw new PoseJournalError('INVALID_INPUT');
++        const maxAgeMs = parseMaxAge(options);
++        const j = this.journal;
++        if (j.revision !== this.#cacheRevision || j.size !== this.#cacheSize) {
++            this.#frames = j.snapshot().frames;
++            this.#cacheRevision = j.revision;
++            this.#cacheSize = j.size;
++        }
++        return createSampler(this.#frames)(atMs === 0 ? 0 : atMs, maxAgeMs);
++    }
++}
++
++const LIFECYCLE_EVENTS = ['streaming', 'sessionReconnecting', 'sessionStopped', 'disconnected'];
++
++export function capturePoseJournal(source: PoseSource, options?: PoseCaptureOptions): PoseCapture {
++    const s = source as unknown as Record<string, unknown>;
++    if (
++        (typeof source !== 'object' && typeof source !== 'function') ||
++        source === null ||
++        typeof s.addEventListener !== 'function' ||
++        typeof s.removeEventListener !== 'function' ||
++        typeof s.subscribePose !== 'function' ||
++        typeof s.unsubscribePose !== 'function'
++    ) {
++        throw new PoseJournalError('INVALID_INPUT');
++    }
++    let journal: PoseJournal | undefined;
++    let now: () => number = Date.now;
++    if (options !== undefined) {
++        if (!isDataObject(options) || !hasOnlyKeys(options, ['journal', 'now'])) {
++            throw new PoseJournalError('INVALID_INPUT');
++        }
++        if (options.journal !== undefined) {
++            if (!(options.journal instanceof PoseJournal)) throw new PoseJournalError('INVALID_INPUT');
++            journal = options.journal;
++        }
++        if (options.now !== undefined) {
++            if (typeof options.now !== 'function') throw new PoseJournalError('INVALID_INPUT');
++            now = options.now as () => number;
++        }
++    }
++    let probe: unknown;
++    try {
++        probe = now();
++    } catch {
++        throw new PoseJournalError('INVALID_INPUT');
++    }
++    if (!isTimestamp(probe)) throw new PoseJournalError('INVALID_INPUT');
++    const target: PoseJournal = journal ?? new PoseJournal();
++
++    let pendingReset = false;
++    let lastError: PoseJournalError | null = null;
++    let stopped = false;
++
++    const onState = (event: Event): void => {
++        try {
++            const detail: unknown = (event as CustomEvent).detail;
++            if (!isDataObject(detail)) {
++                lastError = new PoseJournalError('INVALID_INPUT');
++                return;
++            }
++            const patch: Record<string, unknown> = {};
++            let any = false;
++            for (const ch of POSE_CHANNELS) {
++                if (Object.prototype.hasOwnProperty.call(detail, ch) && detail[ch] !== undefined) {
++                    patch[ch] = detail[ch];
++                    any = true;
++                }
++            }
++            if (!any) return;
++            let t: unknown;
++            try {
++                t = now();
++            } catch {
++                lastError = new PoseJournalError('INVALID_INPUT');
++                return;
++            }
++            if (!isTimestamp(t)) {
++                lastError = new PoseJournalError('INVALID_INPUT');
++                return;
++            }
++            target.append(t, patch as PosePatch, { reset: pendingReset });
++            pendingReset = false;
++            lastError = null;
++        } catch (e) {
++            lastError = e instanceof PoseJournalError ? e : new PoseJournalError('INVALID_INPUT');
++        }
++    };
++    const onLifecycle = (): void => {
++        pendingReset = true;
++    };
++
++    source.addEventListener('state', onState);
++    for (const name of LIFECYCLE_EVENTS) source.addEventListener(name, onLifecycle);
++    source.subscribePose();
++
++    return {
++        journal: target,
++        get lastError() {
++            return lastError;
++        },
++        stop(): void {
++            if (stopped) return;
++            stopped = true;
++            source.removeEventListener('state', onState);
++            for (const name of LIFECYCLE_EVENTS) source.removeEventListener(name, onLifecycle);
++            source.unsubscribePose();
++        },
++    };
++}
+diff --git a/ts/lib/pose-journal.ts b/ts/lib/pose-journal.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..afc4edb31dfa28e75a7fb37caf3898a439580aa0
+--- /dev/null
++++ b/ts/lib/pose-journal.ts
+@@ -0,0 +1,247 @@
++/**
++ * Pose journal: transactional, offline record of the pose patches a robot
++ * reported over time. See docs/source/SDK/pose-journal.md.
++ */
++
++export type PoseChannel = 'head' | 'antennas' | 'body_yaw';
++
++/** Canonical channel order: every channel list in every error follows it. */
++export const POSE_CHANNELS: readonly PoseChannel[] = Object.freeze(['head', 'antennas', 'body_yaw'] as PoseChannel[]);
++
++export const DEFAULT_MAX_FRAMES = 4096;
++export const MAX_MAX_FRAMES = 10000;
++
++export type PosePatch = {
++    head?: number[] | null;
++    antennas?: number[] | null;
++    body_yaw?: number | null;
++};
++
++export type JournalFrame = { atMs: number; reset: boolean; patch: PosePatch };
++
++export type JournalSnapshot = {
++    format: 'reachy-pose-journal';
++    version: 1;
++    maxFrames: number;
++    revision: number;
++    frames: JournalFrame[];
++};
++
++export type JournalOptions = { maxFrames?: number };
++
++export type PoseJournalErrorCode =
++    | 'INVALID_INPUT'
++    | 'TIME_ORDER'
++    | 'CAPACITY'
++    | 'FORMAT'
++    | 'EMPTY'
++    | 'BEFORE_START'
++    | 'MISSING'
++    | 'STALE'
++    | 'DISCONTINUITY';
++
++export class PoseJournalError extends Error {
++    readonly code: PoseJournalErrorCode;
++    readonly channels: PoseChannel[];
++
++    constructor(code: PoseJournalErrorCode, channels: readonly PoseChannel[] = []) {
++        super(`PoseJournal: ${code}`);
++        this.name = 'PoseJournalError';
++        this.code = code;
++        this.channels =
++            code === 'MISSING' || code === 'STALE' ? POSE_CHANNELS.filter((c) => channels.includes(c)) : [];
++    }
++}
++
++/** @internal */
++export function isTimestamp(v: unknown): v is number {
++    return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
++}
++
++/** @internal */
++export function isDataObject(v: unknown): v is Record<string, unknown> {
++    if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
++    const proto = Object.getPrototypeOf(v);
++    if (proto !== Object.prototype && proto !== null) return false;
++    return Object.getOwnPropertySymbols(v).length === 0;
++}
++
++/** @internal */
++export function hasOnlyKeys(v: object, allowed: readonly string[]): boolean {
++    return Object.getOwnPropertyNames(v).every((k) => allowed.includes(k));
++}
++
++function copyNumbers(v: unknown, len: number): number[] | undefined {
++    if (!Array.isArray(v) || v.length !== len) return undefined;
++    const out: number[] = [];
++    for (let i = 0; i < len; i++) {
++        if (!(i in v)) return undefined;
++        const x: unknown = v[i];
++        if (typeof x !== 'number' || !Number.isFinite(x)) return undefined;
++        out.push(x === 0 ? 0 : x);
++    }
++    return out;
++}
++
++/** @internal Validates and deep-copies a patch; undefined when invalid. */
++export function normalizePatch(p: unknown, strict: boolean): PosePatch | undefined {
++    if (!isDataObject(p)) return undefined;
++    if (!hasOnlyKeys(p, POSE_CHANNELS)) return undefined;
++    const out: PosePatch = {};
++    for (const ch of POSE_CHANNELS) {
++        if (!Object.prototype.hasOwnProperty.call(p, ch)) continue;
++        const v = p[ch];
++        if (v === undefined) {
++            if (strict) return undefined;
++            continue;
++        }
++        if (v === null) {
++            out[ch] = null;
++            continue;
++        }
++        if (ch === 'body_yaw') {
++            if (typeof v !== 'number' || !Number.isFinite(v)) return undefined;
++            out.body_yaw = v === 0 ? 0 : v;
++        } else {
++            const a = copyNumbers(v, ch === 'head' ? 16 : 2);
++            if (!a) return undefined;
++            out[ch] = a;
++        }
++    }
++    return out;
++}
++
++function copyPatch(p: PosePatch): PosePatch {
++    const out: PosePatch = {};
++    for (const ch of POSE_CHANNELS) {
++        if (!(ch in p)) continue;
++        const v = p[ch];
++        if (v === undefined) continue;
++        if (ch === 'body_yaw') out.body_yaw = v as number | null;
++        else out[ch] = v === null ? null : [...(v as number[])];
++    }
++    return out;
++}
++
++const SNAPSHOT_KEYS = ['format', 'version', 'maxFrames', 'revision', 'frames'];
++const FRAME_KEYS = ['atMs', 'reset', 'patch'];
++
++function hasExactKeys(v: object, keys: readonly string[]): boolean {
++    const own = Object.getOwnPropertyNames(v);
++    return own.length === keys.length && keys.every((k) => own.includes(k));
++}
++
++export class PoseJournal {
++    #maxFrames: number;
++    #revision = 0;
++    #frames: JournalFrame[] = [];
++
++    constructor(options?: JournalOptions) {
++        let maxFrames = DEFAULT_MAX_FRAMES;
++        if (options !== undefined) {
++            if (!isDataObject(options) || !hasOnlyKeys(options, ['maxFrames'])) {
++                throw new PoseJournalError('INVALID_INPUT');
++            }
++            const v = options.maxFrames;
++            if (v !== undefined) {
++                if (!isTimestamp(v) || v < 1 || v > MAX_MAX_FRAMES) throw new PoseJournalError('INVALID_INPUT');
++                maxFrames = v;
++            }
++        }
++        this.#maxFrames = maxFrames;
++    }
++
++    get revision(): number {
++        return this.#revision;
++    }
++
++    get size(): number {
++        return this.#frames.length;
++    }
++
++    get maxFrames(): number {
++        return this.#maxFrames;
++    }
++
++    append(atMs: number, patch: PosePatch, options?: { reset?: boolean }): number {
++        if (!isTimestamp(atMs)) throw new PoseJournalError('INVALID_INPUT');
++        const t = atMs === 0 ? 0 : atMs;
++        const p = normalizePatch(patch, false);
++        if (!p) throw new PoseJournalError('INVALID_INPUT');
++        let reset = false;
++        if (options !== undefined) {
++            if (!isDataObject(options) || !hasOnlyKeys(options, ['reset'])) {
++                throw new PoseJournalError('INVALID_INPUT');
++            }
++            const r = options.reset;
++            if (r !== undefined) {
++                if (typeof r !== 'boolean') throw new PoseJournalError('INVALID_INPUT');
++                reset = r;
++            }
++        }
++        const last = this.#frames[this.#frames.length - 1];
++        if (last && t < last.atMs) throw new PoseJournalError('TIME_ORDER');
++        if (this.#revision >= Number.MAX_SAFE_INTEGER) throw new PoseJournalError('CAPACITY');
++        if (last && t === last.atMs) {
++            const merged: PosePatch = {};
++            for (const ch of POSE_CHANNELS) {
++                if (ch in p) (merged as Record<string, unknown>)[ch] = p[ch];
++                else if (ch in last.patch) (merged as Record<string, unknown>)[ch] = last.patch[ch];
++            }
++            last.patch = merged;
++            last.reset = last.reset || reset;
++        } else {
++            if (this.#frames.length >= this.#maxFrames) throw new PoseJournalError('CAPACITY');
++            this.#frames.push({ atMs: t, reset, patch: p });
++        }
++        this.#revision += 1;
++        return this.#revision;
++    }
++
++    snapshot(): JournalSnapshot {
++        return {
++            format: 'reachy-pose-journal',
++            version: 1,
++            maxFrames: this.#maxFrames,
++            revision: this.#revision,
++            frames: this.#frames.map((f) => ({ atMs: f.atMs, reset: f.reset, patch: copyPatch(f.patch) })),
++        };
++    }
++
++    static fromSnapshot(value: unknown): PoseJournal {
++        const fail = (): never => {
++            throw new PoseJournalError('FORMAT');
++        };
++        if (!isDataObject(value) || !hasExactKeys(value, SNAPSHOT_KEYS)) fail();
++        const v = value as Record<string, unknown>;
++        if (v.format !== 'reachy-pose-journal' || v.version !== 1) fail();
++        const maxFrames = v.maxFrames;
++        if (!isTimestamp(maxFrames) || maxFrames < 1 || maxFrames > MAX_MAX_FRAMES) fail();
++        const revision = v.revision;
++        if (!isTimestamp(revision)) fail();
++        const frames = v.frames;
++        if (!Array.isArray(frames) || frames.length > (maxFrames as number)) fail();
++        const arr = frames as unknown[];
++        const rev = revision as number;
++        if (arr.length === 0 ? rev !== 0 : rev < arr.length) fail();
++        const out: JournalFrame[] = [];
++        let prev = -1;
++        for (let i = 0; i < arr.length; i++) {
++            if (!(i in arr)) fail();
++            const f = arr[i];
++            if (!isDataObject(f) || !hasExactKeys(f, FRAME_KEYS)) fail();
++            const fr = f as Record<string, unknown>;
++            if (!isTimestamp(fr.atMs) || (fr.atMs as number) <= prev) fail();
++            if (typeof fr.reset !== 'boolean') fail();
++            const patch = normalizePatch(fr.patch, true);
++            if (!patch) fail();
++            const atMs = (fr.atMs as number) === 0 ? 0 : (fr.atMs as number);
++            prev = atMs;
++            out.push({ atMs, reset: fr.reset as boolean, patch: patch as PosePatch });
++        }
++        const j = new PoseJournal({ maxFrames: maxFrames as number });
++        j.#revision = rev === 0 ? 0 : rev;
++        j.#frames = out;
++        return j;
++    }
++}
+diff --git a/ts/reachy-mini-sdk.ts b/ts/reachy-mini-sdk.ts
+index 268c88cc0e5caa8d2cc7317eccf501dc70ad8919..2c3c1d3784392af8a16a6ff73de9ea58795c5d80 100644
+--- a/ts/reachy-mini-sdk.ts
++++ b/ts/reachy-mini-sdk.ts
+@@ -124,5 +124,40 @@ export type {
+     ErrorEventDetail,
+ } from './lib/types.js';
+ 
++/** Offline pose journal: record, checkpoint and export pose telemetry.
++ *  See docs/source/SDK/pose-journal.md. */
++export {
++    POSE_CHANNELS,
++    DEFAULT_MAX_FRAMES,
++    MAX_MAX_FRAMES,
++    PoseJournal,
++    PoseJournalError,
++} from './lib/pose-journal.js';
++export type {
++    PoseChannel,
++    PosePatch,
++    JournalFrame,
++    JournalSnapshot,
++    JournalOptions,
++    PoseJournalErrorCode,
++} from './lib/pose-journal.js';
++export { PoseJournalView, capturePoseJournal, DEFAULT_MAX_AGE_MS } from './lib/pose-journal-view.js';
++export type {
++    PoseValue,
++    SampleOptions,
++    PoseSource,
++    PoseCaptureOptions,
++    PoseCapture,
++} from './lib/pose-journal-view.js';
++export {
++    encodePoseJournal,
++    decodePoseJournal,
++    exportPoseMove,
++    MAX_EXPORT_SAMPLES,
++    DEFAULT_EXPORT_STEP_MS,
++    DEFAULT_EXPORT_DESCRIPTION,
++} from './lib/pose-journal-codec.js';
++export type { MoveExportOptions, RecordedPoseMove, RecordedPoseTarget } from './lib/pose-journal-codec.js';
++
+ import { ReachyMini } from './lib/reachy-mini.js';
+ export default ReachyMini;

@@ -1,0 +1,203 @@
+{
+ "archive_version": 1,
+ "archived_at": 1796324323,
+ "challenge_id": "dc48a4687cb5445a82517935b165aafa",
+ "expires_at": 1796324576,
+ "hotkeys": [
+  {
+   "candidate_seq": 1001,
+   "hotkey": "5CUPrcNh9D1HPv5QwrAZECQmV7NXoFnGccSzWFXVjX1BqPHA",
+   "note": "verified: ",
+   "submission_bytes": 19126,
+   "submission_file": "submission.patch",
+   "submission_max_bytes": 1048576,
+   "submission_sha256": "61f0c46c9d89307e3076c38eb5fed69f81bbda55f292903bdffb9e28b2d2311f",
+   "submission_upload_id": "1j9Ow8b4VnJPhxh8t0M7XkTY3yFfj4-F",
+   "trajectory_bytes": 1570654,
+   "trajectory_file": "trajectory.json",
+   "trajectory_max_bytes": 134217728,
+   "trajectory_sha256": "5ac89b5b623e00a80cffc3785ece6f5ab865fa9389454aa09c4bea78c6d80c5a",
+   "trajectory_upload_id": "E5JHSoVJNqOFnihrfv_E4NFEZoHadh1h",
+   "uid": 79,
+   "uploaded": true
+  }
+ ],
+ "identity": {
+  "authoring_version": "bulk-author-v2",
+  "execution_profile_id": "repo-polyglot-v1",
+  "instruction": "Add a new feature to this repository: Transactional image-set fallbacks with exact density selection.\n\nAdd an opt-in image-set fallback compiler that selects a URL for a target resolution and MIME policy, inserts a plain-image fallback before normal Autoprefixer processing, and provides an inspectable public resolver. Selection uses exact rational arithmetic; processing supports declaration-level recovery, strict preflight, immutable configuration snapshots, and serialization-safe deduplication.\n\nPublic interface: CommonJS require('autoprefixer'): new option imageSetFallback?: false | true | ImageSetFallbackOptions, plus autoprefixer.imageSetFallback(value: string, options?: ImageSetFallbackOptions): ImageSetFallbackResult. Options are { target?: string, types?: readonly string[], mode?: 'ceiling' | 'floor' | 'nearest', onError?: 'warn' | 'ignore' | 'throw' }. Add matching namespace types in lib/autoprefixer.d.ts. The complete normative specification is docs/image-set-fallback.md.\n\nThe design and exact behavior are documented in docs/image-set-fallback.md (already in the repository). Implement the feature so that it follows this description, the documentation and the public interface exactly; tests will exercise the public interface described there. Keep the rest of the project's behavior unchanged. Node.js (image), offline; dependencies installed with --ignore-scripts.",
+  "patch_format": "unified_diff_v1",
+  "primary_language": "javascript",
+  "schema_version": 1,
+  "task_kind": "feature",
+  "task_type": "repository_patch_v1",
+  "verifier_policy": "command-gold-digest-v1",
+  "verifier_sha256": "6bc9d96f3c4c6232d9d7f32888e7800451796f372ffdf7940c860e16d9f4a20c",
+  "working_directory": ".",
+  "workspace_sha256": "603f82dde749369b774a37029192e48d1eb4e38e9f9e0e5932c33244d262ea0f"
+ },
+ "pool": [
+  {
+   "bytes": 19126,
+   "note": "verified: ",
+   "rank": 3,
+   "seq": 1001,
+   "sha256": "61f0c46c9d89307e3076c38eb5fed69f81bbda55f292903bdffb9e28b2d2311f",
+   "status": "verified"
+  },
+  {
+   "bytes": 19213,
+   "note": "verified: ",
+   "rank": 3,
+   "seq": 1000,
+   "sha256": "20cc0fafcf504f7c21063dae29cbf4460711f8173c7c7b64d65eacca8dd01e72",
+   "status": "verified"
+  }
+ ],
+ "solve": {
+  "cost_usd": 6.05607,
+  "errors": [],
+  "model_calls": 12,
+  "model_name": "claude-opus-5-5",
+  "model_provider": "claude-cli",
+  "pristine": {
+   "runs": 3,
+   "seconds": 11.67415089905262,
+   "skipped": 0,
+   "weak": 0
+  },
+  "review": {
+   "adjudication_capped": 0,
+   "adjudication_outcome": "",
+   "adjudications": 0,
+   "ambiguous": 0,
+   "checklist_edges": 30,
+   "checklist_outcomes": 19,
+   "checks_superseded": 0,
+   "completion_tokens": 58749,
+   "cost_usd": 1.6432948,
+   "docs_bytes": 27184,
+   "eligible": true,
+   "findings": 1,
+   "late_effort_adjudications": 0,
+   "late_effort_reviews": 1,
+   "own_check_notes": 0,
+   "probe_cost_usd": 0.0,
+   "probe_failed": 0,
+   "probe_passed": 0,
+   "probe_runs": 0,
+   "probe_skipped": "",
+   "prompt_tokens": 62845,
+   "rejected_after_review": 0,
+   "rounds": 2,
+   "seconds": 528.8659835378639,
+   "selftest_refusals": 0,
+   "setup_tmp_notes": 0,
+   "skipped": "",
+   "superseded_quote_in_finding": 0,
+   "untested": 20
+  },
+  "round_error": "",
+  "seconds": 934.7,
+  "spec_shadow": {
+   "answer_bytes": 51503,
+   "answer_tokens": 55804,
+   "box": "ran",
+   "box_queue_wait_s": 0.0,
+   "box_seconds": 2.9,
+   "cost_lower_bound": false,
+   "effort": "high",
+   "enabled": true,
+   "failed": 1,
+   "failed_quoted": 1,
+   "failed_unquoted": 0,
+   "files": 1,
+   "finished": 3,
+   "flaky": 0,
+   "passed": 286,
+   "prompt_sha": "f12680836fa7",
+   "quoted": [
+    {
+     "id": "proc-proto-prop",
+     "quote": "`Map`, never used as object keys, so values such as `__proto__` are safe."
+    }
+   ],
+   "recorded": "model_turn",
+   "request_bytes": 40045,
+   "reserve_bytes": 1013652,
+   "runs": 3,
+   "slot_waits": 0,
+   "status": "written",
+   "thinking_tokens": 30494,
+   "writer_cost_usd": 1.23453,
+   "writer_error": "",
+   "writer_seconds": 437.1,
+   "written_left_s": 687.3
+  },
+  "stopped_because": "verified",
+  "timings": {
+   "baseline_s": 1.23,
+   "extraction_s": 0.84,
+   "first_verified_left_s": 852.1,
+   "slow_notes": 0,
+   "slow_notes_shown": 0,
+   "started_at": 1796323389.3,
+   "verify_queue_wait_s": 0.0,
+   "verify_runs": [
+    {
+     "checks": 2,
+     "outcome": "verified",
+     "queue_wait_s": 0.0,
+     "seconds": 5.5,
+     "slow": false
+    },
+    {
+     "checks": 2,
+     "outcome": "verified",
+     "queue_wait_s": 0.0,
+     "seconds": 5.4,
+     "slow": false
+    },
+    {
+     "checks": 2,
+     "outcome": "verified",
+     "queue_wait_s": 0.0,
+     "seconds": 5.4,
+     "slow": false
+    }
+   ]
+  },
+  "tool_calls": 13,
+  "upload": {
+   "act": false,
+   "act_base_seq": null,
+   "act_base_sha": "",
+   "act_would_guard": false,
+   "anchor_rank": 3,
+   "anchor_seq": 1000,
+   "anchor_sha": "20cc0fafcf504f7c21063dae29cbf4460711f8173c7c7b64d65eacca8dd01e72",
+   "base_seq": 1000,
+   "base_sha": "20cc0fafcf504f7c21063dae29cbf4460711f8173c7c7b64d65eacca8dd01e72",
+   "differs": true,
+   "flag": false,
+   "newest_confirmed": false,
+   "newest_seq": 1001,
+   "newest_sha": "61f0c46c9d89307e3076c38eb5fed69f81bbda55f292903bdffb9e28b2d2311f",
+   "pre_writer_seq": null,
+   "reviewed": true,
+   "upload_rule": "newest",
+   "uploaded_seq": 1001,
+   "uploaded_sha": "61f0c46c9d89307e3076c38eb5fed69f81bbda55f292903bdffb9e28b2d2311f",
+   "would_anchor_first": true
+  }
+ },
+ "task_id": "19c756aba919b9e45f15ea921d17bbc0e589b1cec7d1c52ba19f08b0b2b7d637",
+ "task_type": "repository_patch_v1",
+ "workspace": {
+  "compressed_size_bytes": 20203357,
+  "expanded_size_bytes": 81469440,
+  "file": "workspace.tar.zst",
+  "note": "archived",
+  "sha256": "603f82dde749369b774a37029192e48d1eb4e38e9f9e0e5932c33244d262ea0f"
+ }
+}

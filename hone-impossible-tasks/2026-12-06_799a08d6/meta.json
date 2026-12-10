@@ -1,0 +1,166 @@
+{
+ "archive_version": 1,
+ "archived_at": 1796565066,
+ "challenge_id": "799a08d6885b467a9a2fad59732526ce",
+ "expires_at": 1796565436,
+ "hotkeys": [
+  {
+   "candidate_seq": 1000,
+   "hotkey": "5CUPrcNh9D1HPv5QwrAZECQmV7NXoFnGccSzWFXVjX1BqPHA",
+   "note": "verified: ",
+   "submission_bytes": 15566,
+   "submission_file": "submission.patch",
+   "submission_max_bytes": 1048576,
+   "submission_sha256": "ffc568205903e27c6b14aafd1083e95c14c3a66754b5c291f3fa3c95aad8ac7a",
+   "submission_upload_id": "iaX4ATbo0moGuAgPJjG4qFk85lzkU78-",
+   "trajectory_bytes": 2348818,
+   "trajectory_file": "trajectory.json",
+   "trajectory_max_bytes": 134217728,
+   "trajectory_sha256": "640a0af764f098e6f6a9b32d6833c9c9e415cb4c00216a1737b5d2d097987d32",
+   "trajectory_upload_id": "87KEehfunrN35cWx8CnCUv4tDMOsl5kB",
+   "uid": 168,
+   "uploaded": true
+  }
+ ],
+ "identity": {
+  "authoring_version": "bulk-author-v2",
+  "execution_profile_id": "repo-polyglot-v1",
+  "instruction": "Add a new feature to this repository: Resumable pipelines with stage checkpoints and deterministic execution journals.\n\nAdd an opt-in, header-only ResumablePipeline that composes with Taskflow, processes bounded input windows through existing ScalablePipeline scheduling, retains successful stage results across retries, and exports deterministic JSON journals.\n\nPublic interface: New headers: <taskflow/algorithm/resumable_pipeline_plan.hpp>, <taskflow/algorithm/resumable_pipeline.hpp>, and <taskflow/algorithm/resumable_pipeline_json.hpp>. Public namespace tf types: ResumableContext, ResumableStage, ResumablePlan, ResumableItem, ResumableEvent, ResumableSnapshot, and ResumablePipeline. Construct ResumablePipeline(size_t lines, ResumablePlan plan, std::vector<std::string> inputs, size_t window = std::numeric_limits<size_t>::max()), compose it with taskflow.composed_of(pipeline), and execute normally. Each module execution advances one bounded window. Inspect snapshot(), change the next window with set_window(), restart with reset(), and serialize snapshots using std::string resumable_pipeline_json(const ResumableSnapshot&). The complete normative specification belongs in docs/resumable_pipeline.md.\n\nThe design and exact behavior are documented in docs/resumable_pipeline.md, unittests/CMakeLists.txt (already in the repository). Implement the feature so that it follows this description, the documentation and the public interface exactly; tests will exercise the public interface described there. Keep the rest of the project's behavior unchanged. C++, g++ 13 only (no make/cmake in the image), offline. Build by invoking g++ directly as the check does (objects under /tmp); header-only parts are exercised by compiling and running a small driver program.",
+  "patch_format": "unified_diff_v1",
+  "primary_language": "cpp",
+  "schema_version": 1,
+  "task_kind": "feature",
+  "task_type": "repository_patch_v1",
+  "verifier_policy": "command-gold-digest-v1",
+  "verifier_sha256": "2edd3943380a039e54e2037c0b1e51fed3526add78f1db26d1e00b2b644f034f",
+  "working_directory": ".",
+  "workspace_sha256": "6dab1836b0d1feb44c0724703a987a434f38e8124d1801198bcb0a5db4c6a85e"
+ },
+ "pool": [
+  {
+   "bytes": 15566,
+   "note": "verified: ",
+   "rank": 3,
+   "seq": 1000,
+   "sha256": "ffc568205903e27c6b14aafd1083e95c14c3a66754b5c291f3fa3c95aad8ac7a",
+   "status": "verified"
+  }
+ ],
+ "solve": {
+  "cost_usd": 7.60504,
+  "errors": [
+   "model: transport_error  Claude CLI safeguards_flagged (exit 1)"
+  ],
+  "model_calls": 16,
+  "model_fallbacks": {
+   "ok": 1
+  },
+  "model_name": "claude-opus-5-5",
+  "model_provider": "claude-cli",
+  "pristine": {
+   "runs": 2,
+   "seconds": 11.38925458281301,
+   "skipped": 0,
+   "weak": 0
+  },
+  "review": {
+   "ambiguous": 0,
+   "completion_tokens": 19852,
+   "cost_usd": 0.8050784000000001,
+   "docs_bytes": 39239,
+   "eligible": true,
+   "findings": 0,
+   "late_effort_reviews": 0,
+   "own_check_notes": 2,
+   "prompt_tokens": 84189,
+   "rejected_after_review": 0,
+   "report_turns": 0,
+   "rounds": 1,
+   "scan_g_errors": 0,
+   "scan_g_hard": 0,
+   "scan_g_notes": 0,
+   "scan_g_pristine": "none",
+   "seconds": 168.9964126572013,
+   "selftest_refusals": 0,
+   "setup_tmp_notes": 0,
+   "skipped": "",
+   "stop": "verified",
+   "untested": 10,
+   "v2": true
+  },
+  "round_error": "",
+  "seconds": 817.1,
+  "stopped_because": "verified",
+  "timings": {
+   "baseline_s": 2.38,
+   "extraction_s": 1.84,
+   "first_verified_left_s": 617.6,
+   "slow_notes": 0,
+   "slow_notes_shown": 0,
+   "started_at": 1796564249.0,
+   "verify_queue_wait_s": 0.0,
+   "verify_runs": [
+    {
+     "checks": 2,
+     "outcome": "fix_failed",
+     "queue_wait_s": 0.0,
+     "seconds": 14.3,
+     "slow": false
+    },
+    {
+     "checks": 2,
+     "outcome": "fix_failed",
+     "queue_wait_s": 0.0,
+     "seconds": 14.6,
+     "slow": false
+    },
+    {
+     "checks": 2,
+     "outcome": "verified",
+     "queue_wait_s": 0.0,
+     "seconds": 19.2,
+     "slow": false
+    },
+    {
+     "checks": 3,
+     "outcome": "verified",
+     "queue_wait_s": 0.0,
+     "seconds": 22.2,
+     "slow": false
+    }
+   ]
+  },
+  "tool_calls": 23,
+  "upload": {
+   "anchor_rank": 3,
+   "anchor_seq": 1000,
+   "anchor_sha": "ffc568205903e27c6b14aafd1083e95c14c3a66754b5c291f3fa3c95aad8ac7a",
+   "base_seq": 1000,
+   "base_sha": "ffc568205903e27c6b14aafd1083e95c14c3a66754b5c291f3fa3c95aad8ac7a",
+   "chosen_seq": 1000,
+   "chosen_sha": "ffc568205903e27c6b14aafd1083e95c14c3a66754b5c291f3fa3c95aad8ac7a",
+   "differs": false,
+   "newest_seq": 1000,
+   "newest_sha": "ffc568205903e27c6b14aafd1083e95c14c3a66754b5c291f3fa3c95aad8ac7a",
+   "report_turns": 0,
+   "reviewed": true,
+   "scan_g": {
+    "chosen": [],
+    "hard_blocked": 0,
+    "pristine": "none"
+   },
+   "upload_rule": "v2_select",
+   "uploaded_seq": 1000,
+   "uploaded_sha": "ffc568205903e27c6b14aafd1083e95c14c3a66754b5c291f3fa3c95aad8ac7a"
+  }
+ },
+ "task_id": "5497a18553328cb802af85f0237d9bd4ee372a35f7c9b4487db07652fe506496",
+ "task_type": "repository_patch_v1",
+ "workspace": {
+  "compressed_size_bytes": 36659709,
+  "expanded_size_bytes": 86159360,
+  "file": "workspace.tar.zst",
+  "note": "archived",
+  "sha256": "6dab1836b0d1feb44c0724703a987a434f38e8124d1801198bcb0a5db4c6a85e"
+ }
+}

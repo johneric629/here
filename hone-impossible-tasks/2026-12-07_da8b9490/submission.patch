@@ -1,0 +1,547 @@
+diff --git a/rest/trunking/v1/origination_policy.go b/rest/trunking/v1/origination_policy.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..a9dc31e73ecdfdd5cc5a1518a1ff58738c2e8fd2
+--- /dev/null
++++ b/rest/trunking/v1/origination_policy.go
+@@ -0,0 +1,218 @@
++package openapi
++
++import (
++	"fmt"
++	"regexp"
++	"sort"
++	"time"
++)
++
++// OriginationRouterOptions tunes a rehearsal session. Zero (or negative) values are
++// replaced by the documented defaults; no option value is rejected.
++type OriginationRouterOptions struct {
++	// Consecutive failed feedbacks required before a route enters cooldown.
++	// <= 0 means originationDefaultFailureThreshold (3).
++	FailureThreshold int
++	// Cooldown duration applied when the failure threshold is reached.
++	// <= 0 means originationDefaultCooldown (30 * time.Second).
++	Cooldown time.Duration
++	// Maximum number of pages fetched by one Refresh call.
++	// <= 0 means originationDefaultMaxPages (10).
++	MaxPages int
++}
++
++// OriginationRoute is one compiled origination endpoint.
++type OriginationRoute struct {
++	SID      string
++	SipURL   string
++	Priority int
++	Weight   int
++	Enabled  bool
++}
++
++// OriginationLease is an outstanding feedback token returned by Next.
++type OriginationLease struct {
++	ID    uint64
++	Route OriginationRoute
++}
++
++// OriginationRouterSnapshot is an atomic point-in-time view of a session.
++type OriginationRouterSnapshot struct {
++	Generation uint64
++	Routes     []OriginationRoute
++	Pending    int
++}
++
++// OriginationError is the error type of every failure produced by this feature.
++type OriginationError struct {
++	Code string
++	Page int
++	Err  error
++}
++
++func (e *OriginationError) Error() string {
++	msg := "origination router: " + e.Code
++	if e.Page != 0 {
++		msg += fmt.Sprintf(": page %d", e.Page)
++	}
++	if e.Err != nil {
++		msg += ": " + e.Err.Error()
++	}
++	return msg
++}
++
++func (e *OriginationError) Unwrap() error {
++	return e.Err
++}
++
++const (
++	originationErrArgument    = "argument"
++	originationErrSnapshot    = "snapshot"
++	originationErrTime        = "time"
++	originationErrUnavailable = "unavailable"
++	originationErrLease       = "lease"
++	originationErrLimit       = "limit"
++	originationErrTransport   = "transport"
++	originationErrResponse    = "response"
++	originationErrPagination  = "pagination"
++)
++
++const (
++	originationMaxRoutes               = 4096
++	originationRefreshPageSize         = 50
++	originationDefaultMaxPages         = 10
++	originationDefaultFailureThreshold = 3
++	originationDefaultCooldown         = 30 * time.Second
++)
++
++const originationSipPrefix = "sip:"
++
++var (
++	originationTrunkSidPattern = regexp.MustCompile(`^TK[0-9a-fA-F]{32}$`)
++	originationRouteSidPattern = regexp.MustCompile(`^OU[0-9a-fA-F]{32}$`)
++)
++
++func newOriginationError(code string, page int, err error) *OriginationError {
++	return &OriginationError{Code: code, Page: page, Err: err}
++}
++
++func hasOriginationPrefix(s string) bool {
++	return len(s) >= len(originationSipPrefix) && s[:len(originationSipPrefix)] == originationSipPrefix
++}
++
++func validateOriginationSipURL(sipURL string) bool {
++	if !hasOriginationPrefix(sipURL) {
++		return false
++	}
++	suffix := sipURL[len(originationSipPrefix):]
++	if len(suffix) == 0 {
++		return false
++	}
++	for i := 0; i < len(sipURL); i++ {
++		b := sipURL[i]
++		if b <= 0x20 || b == 0x7f {
++			return false
++		}
++	}
++	return true
++}
++
++func validateOriginationResource(trunkSID string, res TrunkingV1OriginationUrl) error {
++	if res.Sid == nil || !originationRouteSidPattern.MatchString(*res.Sid) {
++		return newOriginationError(originationErrSnapshot, 0, nil)
++	}
++	if res.TrunkSid != nil && *res.TrunkSid != trunkSID {
++		return newOriginationError(originationErrSnapshot, 0, nil)
++	}
++	if res.SipUrl == nil || !validateOriginationSipURL(*res.SipUrl) {
++		return newOriginationError(originationErrSnapshot, 0, nil)
++	}
++	if res.Priority < 0 || res.Priority > 65535 {
++		return newOriginationError(originationErrSnapshot, 0, nil)
++	}
++	if res.Weight < 1 || res.Weight > 65535 {
++		return newOriginationError(originationErrSnapshot, 0, nil)
++	}
++	return nil
++}
++
++func sortOriginationRoutes(routes []OriginationRoute) {
++	sort.SliceStable(routes, func(i, j int) bool {
++		if routes[i].Priority != routes[j].Priority {
++			return routes[i].Priority < routes[j].Priority
++		}
++		return routes[i].SID < routes[j].SID
++	})
++}
++
++func compileOriginationRoutes(trunkSID string, resources []TrunkingV1OriginationUrl) ([]OriginationRoute, error) {
++	if !originationTrunkSidPattern.MatchString(trunkSID) {
++		return nil, newOriginationError(originationErrArgument, 0, nil)
++	}
++	if len(resources) > originationMaxRoutes {
++		return nil, newOriginationError(originationErrLimit, 0, nil)
++	}
++	routes := make([]OriginationRoute, 0, len(resources))
++	seen := make(map[string]bool, len(resources))
++	for _, res := range resources {
++		if err := validateOriginationResource(trunkSID, res); err != nil {
++			return nil, err
++		}
++		if seen[*res.Sid] {
++			return nil, newOriginationError(originationErrSnapshot, 0, nil)
++		}
++		seen[*res.Sid] = true
++		enabled := true
++		if res.Enabled != nil {
++			enabled = *res.Enabled
++		}
++		routes = append(routes, OriginationRoute{
++			SID:      *res.Sid,
++			SipURL:   *res.SipUrl,
++			Priority: res.Priority,
++			Weight:   res.Weight,
++			Enabled:  enabled,
++		})
++	}
++	sortOriginationRoutes(routes)
++	return routes, nil
++}
++
++func chooseOriginationRoute(routes []OriginationRoute, eligible map[string]bool, credits map[string]int64) (OriginationRoute, error) {
++	if credits == nil {
++		return OriginationRoute{}, newOriginationError(originationErrArgument, 0, nil)
++	}
++	// Eligibility filter + priority selection.
++	hasCandidate := false
++	var bestPriority int
++	for _, rt := range routes {
++		if !eligible[rt.SID] {
++			continue
++		}
++		if !hasCandidate || rt.Priority < bestPriority {
++			bestPriority = rt.Priority
++			hasCandidate = true
++		}
++	}
++	if !hasCandidate {
++		return OriginationRoute{}, newOriginationError(originationErrUnavailable, 0, nil)
++	}
++	var totalWeight int64
++	var winner OriginationRoute
++	haveWinner := false
++	var winnerCredit int64
++	for _, rt := range routes {
++		if !eligible[rt.SID] || rt.Priority != bestPriority {
++			continue
++		}
++		totalWeight += int64(rt.Weight)
++		c := credits[rt.SID] + int64(rt.Weight)
++		if !haveWinner || c > winnerCredit || (c == winnerCredit && rt.SID < winner.SID) {
++			winner = rt
++			winnerCredit = c
++			haveWinner = true
++		}
++	}
++	credits[winner.SID] = winnerCredit - totalWeight
++	return winner, nil
++}
+diff --git a/rest/trunking/v1/origination_refresh.go b/rest/trunking/v1/origination_refresh.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..5f8d42ede92e72acff2b6727bec0f1731f137638
+--- /dev/null
++++ b/rest/trunking/v1/origination_refresh.go
+@@ -0,0 +1,124 @@
++package openapi
++
++import (
++	"encoding/json"
++	"errors"
++	"io"
++	"net/url"
++
++	"github.com/twilio/twilio-go/client"
++)
++
++func originationIsResponseError(err error) bool {
++	var restV1 *client.RestErrorV1
++	if errors.As(err, &restV1) {
++		return true
++	}
++	var rest *client.TwilioRestError
++	return errors.As(err, &rest)
++}
++
++// Refresh loads the complete origination URL list of the trunk through bounded
++// pagination and installs it as a new snapshot.
++func (r *OriginationRouter) Refresh() error {
++	r.mu.Lock()
++	defer r.mu.Unlock()
++
++	service := r.service
++	basePath := service.baseURL + "/v1/Trunks/" + r.trunkSID + "/OriginationUrls"
++
++	accumulated := make([]TrunkingV1OriginationUrl, 0)
++	nextURL := ""
++	page := 0
++
++	for {
++		page++
++		var requestURL string
++		var query url.Values
++		if page == 1 {
++			requestURL = basePath
++			query = url.Values{}
++			query.Set("PageSize", itoa(originationRefreshPageSize))
++		} else {
++			resolved := nextURL
++			u, err := url.Parse(resolved)
++			if err != nil {
++				return newOriginationError(originationErrPagination, page, err)
++			}
++			if !u.IsAbs() {
++				base, berr := url.Parse(service.baseURL)
++				if berr == nil {
++					u = base.ResolveReference(u)
++				}
++			}
++			requestURL = u.String()
++			query = nil
++		}
++
++		resp, err := service.RequestHandler().Get(requestURL, query, nil, service.apiVersion)
++		if err != nil {
++			if originationIsResponseError(err) {
++				return newOriginationError(originationErrResponse, page, err)
++			}
++			return newOriginationError(originationErrTransport, page, err)
++		}
++
++		if resp.StatusCode < 200 || resp.StatusCode > 299 {
++			resp.Body.Close()
++			return newOriginationError(originationErrResponse, page, nil)
++		}
++
++		body, rerr := io.ReadAll(resp.Body)
++		if rerr != nil {
++			resp.Body.Close()
++			return newOriginationError(originationErrTransport, page, rerr)
++		}
++		if cerr := resp.Body.Close(); cerr != nil {
++			return newOriginationError(originationErrTransport, page, cerr)
++		}
++
++		var envelope ListOriginationUrlResponse
++		if derr := json.Unmarshal(body, &envelope); derr != nil {
++			return newOriginationError(originationErrResponse, page, derr)
++		}
++
++		accumulated = append(accumulated, envelope.OriginationUrls...)
++
++		if envelope.Meta == nil || envelope.Meta.NextPageUrl == nil || *envelope.Meta.NextPageUrl == "" {
++			break
++		}
++		if page >= r.maxPages {
++			return newOriginationError(originationErrLimit, r.maxPages, nil)
++		}
++		nextURL = *envelope.Meta.NextPageUrl
++	}
++
++	routes, err := compileOriginationRoutes(r.trunkSID, accumulated)
++	if err != nil {
++		return err
++	}
++	r.install(routes)
++	return nil
++}
++
++func itoa(n int) string {
++	if n == 0 {
++		return "0"
++	}
++	neg := n < 0
++	if neg {
++		n = -n
++	}
++	var buf [20]byte
++	i := len(buf)
++	for n > 0 {
++		i--
++		buf[i] = byte('0' + n%10)
++		n /= 10
++	}
++	if neg {
++		i--
++		buf[i] = '-'
++	}
++	return string(buf[i:])
++}
+diff --git a/rest/trunking/v1/origination_router.go b/rest/trunking/v1/origination_router.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..e4be271f2999ca607a85fb0cf86e1d5362a35f83
+--- /dev/null
++++ b/rest/trunking/v1/origination_router.go
+@@ -0,0 +1,187 @@
++package openapi
++
++import (
++	"sync"
++	"time"
++)
++
++type originationHealth struct {
++	failures      int
++	cooldownUntil time.Time
++}
++
++// OriginationRouter is a stateful local origination routing rehearsal session.
++type OriginationRouter struct {
++	service  *ApiService
++	trunkSID string
++
++	failureThreshold int
++	cooldown         time.Duration
++	maxPages         int
++
++	mu          sync.Mutex
++	generation  uint64
++	routes      []OriginationRoute
++	credits     map[string]int64
++	health      map[string]*originationHealth
++	pending     map[uint64]OriginationRoute
++	leaseCount  uint64
++}
++
++// NewOriginationRouter creates a new rehearsal session. It performs no I/O.
++func NewOriginationRouter(service *ApiService, trunkSID string, options OriginationRouterOptions) (*OriginationRouter, error) {
++	if service == nil {
++		return nil, newOriginationError(originationErrArgument, 0, nil)
++	}
++	if !originationTrunkSidPattern.MatchString(trunkSID) {
++		return nil, newOriginationError(originationErrArgument, 0, nil)
++	}
++	ft := options.FailureThreshold
++	if ft <= 0 {
++		ft = originationDefaultFailureThreshold
++	}
++	cd := options.Cooldown
++	if cd <= 0 {
++		cd = originationDefaultCooldown
++	}
++	mp := options.MaxPages
++	if mp <= 0 {
++		mp = originationDefaultMaxPages
++	}
++	return &OriginationRouter{
++		service:          service,
++		trunkSID:         trunkSID,
++		failureThreshold: ft,
++		cooldown:         cd,
++		maxPages:         mp,
++		credits:          make(map[string]int64),
++		health:           make(map[string]*originationHealth),
++		pending:          make(map[uint64]OriginationRoute),
++	}, nil
++}
++
++// install swaps in the compiled routes with the transactional semantics shared by
++// Replace and Refresh. The caller must hold the lock.
++func (r *OriginationRouter) install(routes []OriginationRoute) {
++	surviving := make(map[string]bool, len(routes))
++	for _, rt := range routes {
++		surviving[rt.SID] = true
++	}
++	newCredits := make(map[string]int64, len(routes))
++	newHealth := make(map[string]*originationHealth, len(routes))
++	for sid := range surviving {
++		if c, ok := r.credits[sid]; ok {
++			newCredits[sid] = c
++		}
++		if h, ok := r.health[sid]; ok {
++			newHealth[sid] = h
++		}
++	}
++	r.routes = routes
++	r.credits = newCredits
++	r.health = newHealth
++	r.pending = make(map[uint64]OriginationRoute)
++	r.generation++
++}
++
++// Replace installs a new configuration from locally supplied resources (no I/O).
++func (r *OriginationRouter) Replace(resources []TrunkingV1OriginationUrl) error {
++	routes, err := compileOriginationRoutes(r.trunkSID, resources)
++	if err != nil {
++		return err
++	}
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	r.install(routes)
++	return nil
++}
++
++func (r *OriginationRouter) isCoolingDown(sid string, now time.Time) bool {
++	h, ok := r.health[sid]
++	if !ok {
++		return false
++	}
++	if h.cooldownUntil.IsZero() {
++		return false
++	}
++	return now.Before(h.cooldownUntil)
++}
++
++// Next selects one endpoint and returns a lease.
++func (r *OriginationRouter) Next(now time.Time, excludedSIDs []string) (OriginationLease, error) {
++	if now.IsZero() {
++		return OriginationLease{}, newOriginationError(originationErrTime, 0, nil)
++	}
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	if len(r.routes) == 0 {
++		return OriginationLease{}, newOriginationError(originationErrUnavailable, 0, nil)
++	}
++	excluded := make(map[string]bool, len(excludedSIDs))
++	for _, sid := range excludedSIDs {
++		excluded[sid] = true
++	}
++	eligible := make(map[string]bool, len(r.routes))
++	for _, rt := range r.routes {
++		if !rt.Enabled {
++			continue
++		}
++		if excluded[rt.SID] {
++			continue
++		}
++		if r.isCoolingDown(rt.SID, now) {
++			continue
++		}
++		eligible[rt.SID] = true
++	}
++	route, err := chooseOriginationRoute(r.routes, eligible, r.credits)
++	if err != nil {
++		return OriginationLease{}, err
++	}
++	r.leaseCount++
++	id := r.leaseCount
++	r.pending[id] = route
++	return OriginationLease{ID: id, Route: route}, nil
++}
++
++// Report provides lease-based health feedback.
++func (r *OriginationRouter) Report(leaseID uint64, success bool, now time.Time) error {
++	if now.IsZero() {
++		return newOriginationError(originationErrTime, 0, nil)
++	}
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	route, ok := r.pending[leaseID]
++	if !ok {
++		return newOriginationError(originationErrLease, 0, nil)
++	}
++	delete(r.pending, leaseID)
++	if success {
++		delete(r.health, route.SID)
++		return nil
++	}
++	h := r.health[route.SID]
++	if h == nil {
++		h = &originationHealth{}
++		r.health[route.SID] = h
++	}
++	h.failures++
++	if h.failures >= r.failureThreshold {
++		h.cooldownUntil = now.Add(r.cooldown)
++		h.failures = 0
++	}
++	return nil
++}
++
++// Snapshot returns an atomic point-in-time view of the session.
++func (r *OriginationRouter) Snapshot() OriginationRouterSnapshot {
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	routes := make([]OriginationRoute, len(r.routes))
++	copy(routes, r.routes)
++	return OriginationRouterSnapshot{
++		Generation: r.generation,
++		Routes:     routes,
++		Pending:    len(r.pending),
++	}
++}

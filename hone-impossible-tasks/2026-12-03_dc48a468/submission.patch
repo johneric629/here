@@ -1,0 +1,672 @@
+diff --git a/lib/autoprefixer.d.ts b/lib/autoprefixer.d.ts
+index 6cad121f4e58c93546540b52951427ec4c49f1c0..4bbb998626b33f2c719c44248a3d3f5a0ed76220 100644
+--- a/lib/autoprefixer.d.ts
++++ b/lib/autoprefixer.d.ts
+@@ -17,6 +17,50 @@ declare function autoprefixer(
+ declare namespace autoprefixer {
+   type GridValue = 'autoplace' | 'no-autoplace'
+ 
++  interface ImageSetFallbackOptions {
++    /** resolution the fallback is chosen for, e.g. '2x' or '192dpi' */
++    target?: string
++    /** allow-list of MIME types, empty accepts everything */
++    types?: readonly string[]
++    /** how the chosen resolution relates to `target` */
++    mode?: 'ceiling' | 'floor' | 'nearest'
++    /** what happens with a declaration that cannot be compiled */
++    onError?: 'warn' | 'ignore' | 'throw'
++  }
++
++  interface ImageSetFallbackResolution {
++    numerator: bigint
++    denominator: bigint
++  }
++
++  interface ImageSetFallbackCandidate {
++    index: number
++    url: string
++    quoted: boolean
++    resolution: ImageSetFallbackResolution
++    type: string | null
++    eligible: boolean
++  }
++
++  interface ImageSetFallbackError {
++    code: 'E_SYNTAX' | 'E_LIMIT' | 'E_MIME'
++    message: string
++    index: number | null
++  }
++
++  interface ImageSetFallbackResult {
++    input: string
++    target: ImageSetFallbackResolution
++    mode: 'ceiling' | 'floor' | 'nearest'
++    types: readonly string[]
++    candidates: readonly ImageSetFallbackCandidate[]
++    eligible: readonly ImageSetFallbackCandidate[]
++    selected: ImageSetFallbackCandidate | null
++    fallback: string | null
++    ok: boolean
++    error: ImageSetFallbackError | null
++  }
++
+   interface Options {
+     /** environment for `Browserslist` */
+     env?: string
+@@ -52,6 +96,9 @@ declare namespace autoprefixer {
+ 
+     /** do not raise error on unknown browser version in `Browserslist` config. */
+     ignoreUnknownVersions?: boolean
++
++    /** opt-in plain-image fallback for image-set() */
++    imageSetFallback?: false | true | ImageSetFallbackOptions
+   }
+ 
+   interface ExportedAPI {
+@@ -81,6 +128,12 @@ declare namespace autoprefixer {
+   /** Inspect with default Autoprefixer */
+   let info: ExportedAPI['info']
+ 
++  /** Inspect image-set() fallback selection */
++  function imageSetFallback(
++    value: string,
++    options?: ImageSetFallbackOptions
++  ): ImageSetFallbackResult
++
+   let postcss: true
+ }
+ 
+diff --git a/lib/autoprefixer.js b/lib/autoprefixer.js
+index 069409f3f5adc8037f4e0f229d5428e425712710..c3d3a73a312929d6f8fbb5bcba4cbdc8efc2f602 100644
+--- a/lib/autoprefixer.js
++++ b/lib/autoprefixer.js
+@@ -4,6 +4,8 @@ let pico = require('picocolors')
+ 
+ let dataPrefixes = require('../data/prefixes')
+ let Browsers = require('./browsers')
++let imageSet = require('./hacks/image-set-fallback')
++let imageSetPolicy = require('./hacks/image-set-policy')
+ let getInfo = require('./info')
+ let Prefixes = require('./prefixes')
+ 
+@@ -95,6 +97,16 @@ function plugin(...reqs) {
+     reqs = options.browsers
+   }
+ 
++  let fallbackPolicy = imageSetPolicy.normalizeFlag(options.imageSetFallback)
++  let fallbackKey = fallbackPolicy
++    ? JSON.stringify([
++        imageSetPolicy.stringify(fallbackPolicy.target),
++        fallbackPolicy.types,
++        fallbackPolicy.mode,
++        fallbackPolicy.onError
++      ])
++    : ''
++
+   let brwlstOpts = {
+     env: options.env,
+     ignoreUnknownVersions: options.ignoreUnknownVersions,
+@@ -104,7 +116,7 @@ function plugin(...reqs) {
+   function loadPrefixes(opts) {
+     let d = autoprefixerData
+     let browsers = new Browsers(d.browsers, reqs, opts, brwlstOpts)
+-    let key = browsers.selected.join(', ') + JSON.stringify(options)
++    let key = browsers.selected.join(', ') + JSON.stringify(options) + fallbackKey
+ 
+     if (!cache.has(key)) {
+       cache.set(key, new Prefixes(d.prefixes, browsers, options))
+@@ -131,7 +143,7 @@ function plugin(...reqs) {
+         from: result.opts.from
+       })
+ 
+-      return {
++      let visitors = {
+         OnceExit(root) {
+           timeCapsule(result, prefixes)
+           if (options.remove !== false) {
+@@ -142,6 +154,12 @@ function plugin(...reqs) {
+           }
+         }
+       }
++      if (fallbackPolicy) {
++        visitors.Root = root => {
++          imageSet.processRoot(root, result, fallbackPolicy)
++        }
++      }
++      return visitors
+     }
+   }
+ }
+@@ -162,3 +180,8 @@ plugin.defaults = browserslist.defaults
+  * Inspect with default Autoprefixer
+  */
+ plugin.info = () => plugin().info()
++
++/**
++ * Inspect image-set() fallback selection
++ */
++plugin.imageSetFallback = imageSet.imageSetFallback
+diff --git a/lib/hacks/image-set-fallback.js b/lib/hacks/image-set-fallback.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..f713fb7618e28057cd7f75e5c400f7a0577e23af
+--- /dev/null
++++ b/lib/hacks/image-set-fallback.js
+@@ -0,0 +1,274 @@
++let parser = require('postcss-value-parser')
++
++let policy = require('./image-set-policy')
++
++const PREFIX = 'image-set fallback: '
++
++function isFn(node, name) {
++  return node.type === 'function' && node.value.toLowerCase() === name
++}
++
++function failure(code, text, detail, index) {
++  let error = new Error(`${PREFIX}${text} ${detail}`)
++  error.code = code
++  error.index = index
++  return error
++}
++
++function meaningful(nodes) {
++  return nodes.filter(i => i.type !== 'space')
++}
++
++function parseCandidates(fn, pol) {
++  let text = parser.stringify(fn)
++  if (fn.unclosed) throw failure('E_SYNTAX', text, 'is not closed', null)
++  let groups = [[]]
++  for (let node of fn.nodes) {
++    if (node.type === 'div' && node.value === ',') {
++      groups.push([])
++    } else if (node.type !== 'space') {
++      groups[groups.length - 1].push(node)
++    }
++  }
++  return groups.map((parts, index) => {
++    let bad = detail => failure('E_SYNTAX', text, detail, index)
++    if (parts.length === 0) throw bad('has an empty candidate')
++    let [image, ...rest] = parts
++    let url, quoted, fallback
++    if (image.type === 'string' && !image.unclosed) {
++      url = image.value
++      quoted = true
++      fallback = `url(${image.quote}${image.value}${image.quote})`
++    } else if (isFn(image, 'url') && !image.unclosed) {
++      let inner = meaningful(image.nodes)
++      if (
++        inner.length !== 1 ||
++        (inner[0].type !== 'word' && inner[0].type !== 'string') ||
++        inner[0].unclosed
++      ) {
++        throw bad('has an unsupported url()')
++      }
++      url = inner[0].value
++      quoted = inner[0].type === 'string'
++      fallback = parser.stringify(image)
++    } else {
++      throw bad('has a candidate without a supported image')
++    }
++    if (rest.length > 2) throw bad('has extra component values')
++    let res = null
++    let type = null
++    let hasType = false
++    for (let part of rest) {
++      if (part.type === 'word' && res === null) {
++        try {
++          res = policy.resolution(part.value)
++        } catch (e) {
++          throw failure(e.code, text, e.message.slice(PREFIX.length), index)
++        }
++      } else if (isFn(part, 'type') && !hasType && !part.unclosed) {
++        let inner = meaningful(part.nodes)
++        if (
++          inner.length !== 1 ||
++          inner[0].type !== 'string' ||
++          inner[0].unclosed
++        ) {
++          throw bad('has an unsupported type() hint')
++        }
++        type = policy.mimeType(inner[0].value)
++        if (type === null) throw bad('has an invalid type() hint')
++        hasType = true
++      } else {
++        throw bad('has extra component values')
++      }
++    }
++    if (!hasType) type = policy.mimeTypeFromURL(url)
++    return {
++      candidate: {
++        eligible: policy.accepts(pol.types, type),
++        index,
++        quoted,
++        resolution: res || policy.rational(1n, 1n),
++        type,
++        url
++      },
++      fallback,
++      text
++    }
++  })
++}
++
++function distance(r, target) {
++  let n =
++    r.numerator * target.denominator - target.numerator * r.denominator
++  return policy.rational(n < 0n ? -n : n, r.denominator * target.denominator)
++}
++
++function choose(list, pol) {
++  let target = pol.target
++  let best = null
++  let pick = (better, filter) => {
++    let found = null
++    for (let item of list) {
++      if (filter && !filter(item)) continue
++      if (found === null || better(item, found)) found = item
++    }
++    return found
++  }
++  let res = i => i.candidate.resolution
++  if (pol.mode === 'ceiling') {
++    best = pick(
++      (a, b) => policy.compare(res(a), res(b)) < 0,
++      i => policy.compare(res(i), target) >= 0
++    )
++    if (best === null) best = pick((a, b) => policy.compare(res(a), res(b)) > 0)
++  } else if (pol.mode === 'floor') {
++    best = pick(
++      (a, b) => policy.compare(res(a), res(b)) > 0,
++      i => policy.compare(res(i), target) <= 0
++    )
++    if (best === null) best = pick((a, b) => policy.compare(res(a), res(b)) < 0)
++  } else {
++    best = pick(
++      (a, b) =>
++        policy.compare(distance(res(a), target), distance(res(b), target)) < 0
++    )
++  }
++  return best
++}
++
++function select(parsed, pol) {
++  let eligible = parsed.filter(i => i.candidate.eligible)
++  let best = choose(eligible, pol)
++  let error = null
++  if (best === null) {
++    error = failure(
++      'E_MIME',
++      parsed.length ? parsed[0].text : '',
++      'has no candidate matching the MIME policy',
++      null
++    )
++  }
++  return {
++    candidates: parsed.map(i => i.candidate),
++    eligible: eligible.map(i => i.candidate),
++    error,
++    fallback: best ? best.fallback : null,
++    selected: best ? best.candidate : null
++  }
++}
++
++function plainError(e) {
++  return {
++    code: e.code,
++    index: typeof e.index === 'number' ? e.index : null,
++    message: e.message
++  }
++}
++
++function imageSetFallback(value, options) {
++  if (typeof value !== 'string') {
++    throw new TypeError('imageSetFallback value must be a string')
++  }
++  let pol = policy.normalize(options)
++  let result = {
++    candidates: [],
++    eligible: [],
++    error: null,
++    fallback: null,
++    input: value,
++    mode: pol.mode,
++    ok: false,
++    selected: null,
++    target: pol.target,
++    types: pol.types
++  }
++  let parsed
++  try {
++    let nodes = meaningful(parser(value).nodes)
++    if (nodes.length !== 1 || !isFn(nodes[0], 'image-set')) {
++      throw failure(
++        'E_SYNTAX',
++        value,
++        'is not a single image-set() function',
++        null
++      )
++    }
++    parsed = parseCandidates(nodes[0], pol)
++  } catch (e) {
++    if (typeof e.code !== 'string') throw e
++    result.error = plainError(e)
++    return result
++  }
++  let selection = select(parsed, pol)
++  result.candidates = selection.candidates
++  result.eligible = selection.eligible
++  result.selected = selection.selected
++  result.fallback = selection.fallback
++  result.ok = selection.selected !== null
++  result.error = selection.error ? plainError(selection.error) : null
++  return result
++}
++
++function dedupKey(prop, value) {
++  let parsed = parser(value)
++  parsed.walk(node => {
++    if (node.type === 'space') {
++      node.value = ''
++    } else if (node.type === 'div' || node.type === 'function') {
++      node.before = ''
++      node.after = ''
++    }
++  })
++  return prop.toLowerCase() + '\n' + parser.stringify(parsed)
++}
++
++function processRoot(root, result, pol) {
++  let decls = []
++  root.walkDecls(decl => {
++    if (/image-set/i.test(decl.value)) decls.push(decl)
++  })
++  let keys = new Map()
++  for (let decl of decls) {
++    let parent = decl.parent
++    if (!parent) continue
++    let parsed = parser(decl.value)
++    let fns = parsed.nodes.filter(i => isFn(i, 'image-set'))
++    if (fns.length === 0) continue
++    let value
++    try {
++      let all = fns.map(fn => parseCandidates(fn, pol))
++      let selections = all.map(list => select(list, pol))
++      for (let selection of selections) {
++        if (selection.error) throw selection.error
++      }
++      fns.forEach((fn, i) => {
++        fn.type = 'word'
++        fn.value = selections[i].fallback
++      })
++      value = parser.stringify(parsed)
++    } catch (e) {
++      if (typeof e.code !== 'string' || !e.message.startsWith(PREFIX)) throw e
++      if (pol.onError === 'throw') throw e
++      if (pol.onError === 'warn') result.warn(e.message, { node: decl })
++      continue
++    }
++    let map = keys.get(parent)
++    if (!map) {
++      map = new Map()
++      parent.each(node => {
++        if (node.type === 'decl') {
++          map.set(dedupKey(node.prop, node.value), true)
++        }
++      })
++      keys.set(parent, map)
++    }
++    let key = dedupKey(decl.prop, value)
++    if (map.has(key)) continue
++    let fallback = decl.clone({ value })
++    delete fallback.raws.value
++    parent.insertBefore(decl, fallback)
++    map.set(key, true)
++  }
++}
++
++module.exports = { dedupKey, imageSetFallback, processRoot }
+diff --git a/lib/hacks/image-set-policy.js b/lib/hacks/image-set-policy.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..b99c4fbb0ddebfd6c8607b5de4388fe0a0bc8c33
+--- /dev/null
++++ b/lib/hacks/image-set-policy.js
+@@ -0,0 +1,238 @@
++const OPTIONS_KEYS = Object.freeze(['target', 'types', 'mode', 'onError'])
++const MODES = Object.freeze(['ceiling', 'floor', 'nearest'])
++const ON_ERRORS = Object.freeze(['warn', 'ignore', 'throw'])
++const DEFAULT_TARGET = '1x'
++const DEFAULT_TYPES = Object.freeze([])
++const DEFAULT_MODE = 'ceiling'
++const DEFAULT_ON_ERROR = 'warn'
++const MAX_MANTISSA_DIGITS = 128
++const MAX_EXPONENT = 1000
++const MAX_TYPES = 64
++
++const RESOLUTION =
++  /^\+?(?:([0-9]+)(?:\.([0-9]*))?|\.([0-9]+))(?:[eE]([+-]?)([0-9]+))?(x|dppx|dpi|dpcm)$/i
++const MIME =
++  /^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*$/
++
++const EXTENSIONS = new Map([
++  ['png', 'image/png'],
++  ['apng', 'image/apng'],
++  ['jpg', 'image/jpeg'],
++  ['jpeg', 'image/jpeg'],
++  ['gif', 'image/gif'],
++  ['webp', 'image/webp'],
++  ['avif', 'image/avif'],
++  ['svg', 'image/svg+xml'],
++  ['bmp', 'image/bmp'],
++  ['ico', 'image/x-icon'],
++  ['tif', 'image/tiff'],
++  ['tiff', 'image/tiff'],
++  ['jxl', 'image/jxl'],
++  ['heic', 'image/heic']
++])
++
++function fail(code, message) {
++  let error = new Error(message)
++  error.code = code
++  return error
++}
++
++function invalid(cause) {
++  let error = new TypeError('Invalid imageSetFallback options')
++  if (cause) error.cause = cause
++  return error
++}
++
++function abs(a) {
++  return a < 0n ? -a : a
++}
++
++function gcd(a, b) {
++  while (b) {
++    let t = a % b
++    a = b
++    b = t
++  }
++  return a
++}
++
++function rational(n, d) {
++  n = BigInt(n)
++  d = BigInt(d)
++  if (d === 0n) throw new RangeError('Zero denominator')
++  if (d < 0n) {
++    n = -n
++    d = -d
++  }
++  let g = gcd(abs(n), d)
++  if (g > 1n) {
++    n /= g
++    d /= g
++  }
++  return Object.freeze({ numerator: n, denominator: d }) // eslint-disable-line
++}
++
++function compare(a, b) {
++  let l = a.numerator * b.denominator
++  let r = b.numerator * a.denominator
++  return l < r ? -1 : l > r ? 1 : 0
++}
++
++function stringify(r) {
++  return r.denominator === 1n
++    ? `${r.numerator}`
++    : `${r.numerator}/${r.denominator}`
++}
++
++function describe(text) {
++  return typeof text === 'string' ? JSON.stringify(text) : typeof text
++}
++
++function resolution(text) {
++  let m = typeof text === 'string' ? RESOLUTION.exec(text) : null
++  if (!m) {
++    throw fail(
++      'E_SYNTAX',
++      `image-set fallback: invalid resolution ${describe(text)}`
++    )
++  }
++  let int = m[1] !== undefined ? m[1] : ''
++  let frac = m[1] !== undefined ? m[2] || '' : m[3]
++  if (int.length + frac.length > MAX_MANTISSA_DIGITS) {
++    throw fail(
++      'E_LIMIT',
++      `image-set fallback: resolution has more than ${MAX_MANTISSA_DIGITS} digits`
++    )
++  }
++  let exp = 0
++  if (m[5] !== undefined) {
++    let digits = m[5].replace(/^0+/, '')
++    if (digits.length > 4 || Number(digits) > MAX_EXPONENT) {
++      throw fail(
++        'E_LIMIT',
++        `image-set fallback: resolution exponent is above ${MAX_EXPONENT}`
++      )
++    }
++    exp = Number(digits || '0')
++    if (m[4] === '-') exp = -exp
++  }
++  let mantissa = BigInt(int + frac)
++  if (mantissa === 0n) {
++    throw fail(
++      'E_SYNTAX',
++      `image-set fallback: resolution ${describe(text)} is zero`
++    )
++  }
++  let scale = exp - frac.length
++  let n = mantissa
++  let d = 1n
++  if (scale >= 0) {
++    n *= 10n ** BigInt(scale)
++  } else {
++    d = 10n ** BigInt(-scale)
++  }
++  let unit = m[6].toLowerCase()
++  if (unit === 'dpi') {
++    d *= 96n
++  } else if (unit === 'dpcm') {
++    n *= 127n
++    d *= 4800n
++  }
++  return rational(n, d)
++}
++
++function mimeType(text) {
++  if (typeof text !== 'string' || !MIME.test(text)) return null
++  return text.toLowerCase()
++}
++
++function mimeTypeFromURL(url) {
++  if (typeof url !== 'string') return null
++  let path = url.split(/[?#]/)[0]
++  let dot = path.lastIndexOf('.')
++  if (dot === -1) return null
++  let ext = path.slice(dot + 1).toLowerCase()
++  return EXTENSIONS.has(ext) ? EXTENSIONS.get(ext) : null
++}
++
++function accepts(types, type) {
++  if (types.length === 0) return true
++  return type !== null && types.includes(type)
++}
++
++function normalizeTypes(types) {
++  if (!Array.isArray(types) || types.length > MAX_TYPES) throw invalid()
++  let result = []
++  for (let i = 0; i < types.length; i++) {
++    let type = mimeType(types[i])
++    if (type === null || result.includes(type)) throw invalid()
++    result.push(type)
++  }
++  return Object.freeze(result)
++}
++
++function isPlainObject(value) {
++  if (typeof value !== 'object' || value === null) return false
++  let proto = Object.getPrototypeOf(value)
++  return proto === Object.prototype || proto === null
++}
++
++function normalize(options) {
++  if (options === undefined) options = {}
++  if (!isPlainObject(options)) throw invalid()
++  for (let key of Object.keys(options)) {
++    if (!OPTIONS_KEYS.includes(key)) throw invalid()
++  }
++  let target = options.target
++  let types = options.types
++  let mode = options.mode
++  let onError = options.onError
++  if (target === undefined) target = DEFAULT_TARGET
++  if (types === undefined) types = DEFAULT_TYPES
++  if (mode === undefined) mode = DEFAULT_MODE
++  if (onError === undefined) onError = DEFAULT_ON_ERROR
++  let exact
++  try {
++    exact = resolution(target)
++  } catch (e) {
++    throw invalid(e)
++  }
++  let normalizedTypes = normalizeTypes(types)
++  if (!MODES.includes(mode) || !ON_ERRORS.includes(onError)) throw invalid()
++  return Object.freeze({
++    mode,
++    onError,
++    target: exact,
++    types: normalizedTypes
++  })
++}
++
++function normalizeFlag(value) {
++  if (value === undefined || value === false) return null
++  if (value === true) return normalize(undefined)
++  if (!isPlainObject(value)) throw invalid()
++  return normalize(value)
++}
++
++module.exports = {
++  accepts,
++  compare,
++  DEFAULT_MODE,
++  DEFAULT_ON_ERROR,
++  DEFAULT_TARGET,
++  DEFAULT_TYPES,
++  MAX_EXPONENT,
++  MAX_MANTISSA_DIGITS,
++  MAX_TYPES,
++  mimeType,
++  mimeTypeFromURL,
++  MODES,
++  normalize,
++  normalizeFlag,
++  normalizeTypes,
++  ON_ERRORS,
++  OPTIONS_KEYS,
++  rational,
++  resolution,
++  stringify
++}

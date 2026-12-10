@@ -1,0 +1,629 @@
+diff --git a/pygments/formatters/_mapping.py b/pygments/formatters/_mapping.py
+index 72ca84040b626183e3328679db600c13472021be..e38a946799c06dc35fd79151bd620b0f246cf6a3 100644
+--- a/pygments/formatters/_mapping.py
++++ b/pygments/formatters/_mapping.py
+@@ -20,4 +20,5 @@ FORMATTERS = {
+     'TerminalFormatter': ('pygments.formatters.terminal', 'Terminal', ('terminal', 'console'), (), 'Format tokens with ANSI color sequences, for output in a text console. Color sequences are terminated at newlines, so that paging the output works correctly.'),
+     'TerminalTrueColorFormatter': ('pygments.formatters.terminal256', 'TerminalTrueColor', ('terminal16m', 'console16m', '16m'), (), 'Format tokens with ANSI color sequences, for output in a true-color terminal or console.  Like in `TerminalFormatter` color sequences are terminated at newlines, so that paging the output works correctly.'),
+     'TestcaseFormatter': ('pygments.formatters.other', 'Testcase', ('testcase',), (), 'Format tokens as appropriate for a new testcase.'),
++    'TokenJournalFormatter': ('pygments.formatters.tokenjournal', 'Token journal', ('tokenjournal',), ('*.ptj',), 'Format tokens as a binary token journal with offsets, checkpoints and recovery.'),
+ }
+diff --git a/pygments/formatters/_tokenjournal_codec.py b/pygments/formatters/_tokenjournal_codec.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..52e5809c3053dc73c14a76215fb3b5a20f371687
+--- /dev/null
++++ b/pygments/formatters/_tokenjournal_codec.py
+@@ -0,0 +1,176 @@
++"""
++    pygments.formatters._tokenjournal_codec
++    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
++
++    Canonical record encoding, frame building and strict/recovery replay of
++    token journals.
++
++    :copyright: Copyright 2006-2024 by the Pygments team, see AUTHORS.
++    :license: BSD, see LICENSE for details.
++"""
++
++import json
++from typing import NamedTuple
++
++from pygments.formatters._tokenjournal_state import (
++    JournalError, LIMIT, VERSION, NEWLINE_POLICIES, HEADER_MAGIC,
++    MAX_FRAME_ROWS, MAX_FRAME_CODEPOINTS, canonical_json_bytes,
++    chain_digest, header_record, header_digest, is_counter, is_valid_name,
++    has_surrogate, is_digest, token_from_name)
++
++__all__ = ['C', 'chain_digest', 'header_bytes', 'encode_frame',
++           'JournalError', 'JournalReadResult', 'read_token_journal']
++
++C = canonical_json_bytes
++
++
++def header_bytes(newline):
++    return C(header_record(newline)) + b'\n'
++
++
++def encode_frame(previous_digest, sequence, rows, pending, final):
++    body = ['frame', sequence, rows, pending, final]
++    digest = chain_digest(previous_digest, body)
++    return C(body + [digest]) + b'\n', digest
++
++
++class JournalReadResult(NamedTuple):
++    tokens: list
++    checkpoint: object
++    consumed: int
++    complete: bool
++
++
++def _fmt(message):
++    return JournalError('format', message)
++
++
++def _decode(line):
++    try:
++        value = json.loads(line.decode('ascii'))
++        canonical = C(value)
++    except Exception:
++        raise _fmt('invalid record syntax') from None
++    if canonical != line or not isinstance(value, list):
++        raise _fmt('non-canonical record')
++    return value
++
++
++def read_token_journal(data, *, recover=False):
++    if not isinstance(data, bytes):
++        raise TypeError('data must be bytes')
++    if type(recover) is not bool:
++        raise TypeError('recover must be a bool')
++
++    pos = 0
++    newline = None
++    sequence = 0
++    chars = 0
++    nbytes = 0
++    pending = None
++    digest = None
++    complete = False
++    tokens = []
++    size = len(data)
++
++    while pos < size:
++        end = data.find(b'\n', pos)
++        if end < 0:
++            if not recover:
++                raise JournalError('truncated', 'unterminated final line')
++            break
++        value = _decode(data[pos:end])
++        if newline is None:
++            if (len(value) != 3 or value[0] != HEADER_MAGIC
++                    or type(value[1]) is not int or value[1] != VERSION
++                    or not isinstance(value[2], str)
++                    or value[2] not in NEWLINE_POLICIES):
++                raise _fmt('invalid header')
++            newline = value[2]
++            digest = header_digest(newline)
++            pos = end + 1
++            continue
++        # frame schema
++        if len(value) != 6 or value[0] != 'frame':
++            raise _fmt('invalid frame')
++        _, seq, rows, fpending, final, fdigest = value
++        if not is_counter(seq) or seq != sequence + 1:
++            raise _fmt('wrong sequence')
++        if not isinstance(rows, list) or len(rows) > MAX_FRAME_ROWS:
++            raise _fmt('invalid rows')
++        c, b = chars, nbytes
++        emitted = 0
++        for row in rows:
++            if not isinstance(row, list) or len(row) != 4:
++                raise _fmt('invalid row')
++            name, text, cstart, bstart = row
++            if not is_valid_name(name):
++                raise _fmt('invalid token name')
++            if not isinstance(text, str) or not text or has_surrogate(text):
++                raise _fmt('invalid row text')
++            if not is_counter(cstart) or not is_counter(bstart):
++                raise _fmt('invalid counter')
++            if cstart != c or bstart != b:
++                raise _fmt('wrong row offsets')
++            n = len(text)
++            emitted += n
++            if emitted > MAX_FRAME_CODEPOINTS:
++                raise _fmt('too many code points')
++            c += n
++            b += len(text.encode('utf-8'))
++            if c > LIMIT or b > LIMIT:
++                raise _fmt('counter overflow')
++        if fpending is not None and not is_valid_name(fpending):
++            raise _fmt('invalid pending')
++        if type(final) is not bool:
++            raise _fmt('invalid final flag')
++        if not is_digest(fdigest):
++            raise _fmt('invalid digest')
++        # normalization invariants
++        if newline == 'lf':
++            for row in rows:
++                if '\r' in row[1]:
++                    raise _fmt('CR in lf journal')
++        elif fpending is not None:
++            raise _fmt('pending in preserve journal')
++        if final:
++            if fpending is not None:
++                raise _fmt('final frame with pending')
++            expected = [] if pending is None else \
++                [[pending, '\n', chars, nbytes]]
++            if rows != expected:
++                raise _fmt('wrong final frame rows')
++        # integrity
++        if chain_digest(digest, value[:5]) != fdigest:
++            raise JournalError('integrity', 'digest mismatch')
++        for row in rows:
++            tokens.append((token_from_name(row[0]), row[1]))
++        sequence = seq
++        chars, nbytes = c, b
++        pending = fpending
++        digest = fdigest
++        pos = end + 1
++        if final:
++            complete = True
++            if pos < size and not recover:
++                raise _fmt('data after final frame')
++            break
++
++    if newline is None:
++        if not recover:
++            raise JournalError('truncated', 'missing header')
++        return JournalReadResult([], None, 0, False)
++    if not complete and not recover:
++        raise JournalError('truncated', 'missing final frame')
++    checkpoint = {
++        'version': VERSION,
++        'newline': newline,
++        'sequence': sequence,
++        'chars': chars,
++        'bytes': nbytes,
++        'pending': pending,
++        'digest': digest,
++        'closed': complete,
++        'offset': pos,
++    }
++    return JournalReadResult(tokens, checkpoint, pos, complete)
+diff --git a/pygments/formatters/_tokenjournal_state.py b/pygments/formatters/_tokenjournal_state.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..bf225e0bcbc795bd36e0e58e4ac1fb573773a4e4
+--- /dev/null
++++ b/pygments/formatters/_tokenjournal_state.py
+@@ -0,0 +1,271 @@
++"""
++    pygments.formatters._tokenjournal_state
++    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
++
++    Shared primitives of the token journal formatter: the exception type,
++    token-name canonicalisation, canonical JSON and digests, batch
++    normalisation and checkpoint validation.
++
++    :copyright: Copyright 2006-2024 by the Pygments team, see AUTHORS.
++    :license: BSD, see LICENSE for details.
++"""
++
++import hashlib
++import json
++import re
++from collections.abc import Mapping
++
++from pygments.token import _TokenType, string_to_tokentype
++
++__all__ = ['JournalError', 'canonical_name', 'token_from_name',
++           'validate_checkpoint', 'normalize_batch']
++
++LIMIT = 2**63 - 1
++VERSION = 1
++NEWLINE_POLICIES = ('preserve', 'lf')
++HEADER_MAGIC = 'pygments-token-journal'
++MAX_BATCH_PAIRS = 1024
++MAX_BATCH_CODEPOINTS = 65536
++MAX_FRAME_ROWS = 1025
++MAX_FRAME_CODEPOINTS = 65537
++MAX_NAME_LENGTH = 255
++TOKEN_NAME_RE = re.compile(r'Token(?:\.[A-Z][A-Za-z0-9_]*)*')
++
++_CODES = ('option', 'token', 'limit', 'state', 'format', 'integrity',
++          'truncated')
++_SURROGATE_RE = re.compile('[\ud800-\udfff]')
++_DIGEST_RE = re.compile(r'[0-9a-f]{64}')
++_CHECKPOINT_KEYS = frozenset(('version', 'newline', 'sequence', 'chars',
++                              'bytes', 'pending', 'digest', 'closed',
++                              'offset'))
++
++
++class JournalError(ValueError):
++    """Error raised by the token journal writer and reader."""
++
++    def __init__(self, code, message=''):
++        if not isinstance(code, str) or code not in _CODES:
++            raise ValueError('unknown journal error code: %r' % (code,))
++        super().__init__(message)
++        self.code = code
++
++
++def is_counter(value):
++    return type(value) is int and 0 <= value <= LIMIT
++
++
++def is_valid_name(name):
++    if not isinstance(name, str) or len(name) > MAX_NAME_LENGTH:
++        return False
++    if not name.isascii() or not TOKEN_NAME_RE.fullmatch(name):
++        return False
++    try:
++        return repr(string_to_tokentype(name)) == name
++    except Exception:
++        return False
++
++
++def has_surrogate(text):
++    return _SURROGATE_RE.search(text) is not None
++
++
++def is_digest(value):
++    return isinstance(value, str) and _DIGEST_RE.fullmatch(value) is not None
++
++
++def canonical_name(ttype):
++    if not isinstance(ttype, _TokenType):
++        raise JournalError('token', 'not a token type: %r' % (ttype,))
++    name = repr(ttype)
++    if not is_valid_name(name):
++        raise JournalError('token', 'non-canonical token name: %r' % (name,))
++    return name
++
++
++def token_from_name(name):
++    if not is_valid_name(name):
++        raise JournalError('token', 'invalid token name: %r' % (name,))
++    return string_to_tokentype(name)
++
++
++def canonical_json_bytes(value):
++    return json.dumps(value, ensure_ascii=True, allow_nan=False,
++                      sort_keys=True, separators=(',', ':')).encode('ascii')
++
++
++def chain_digest(previous_digest, body):
++    return hashlib.sha256(bytes.fromhex(previous_digest) +
++                          canonical_json_bytes(body)).hexdigest()
++
++
++def header_record(newline):
++    return [HEADER_MAGIC, VERSION, newline]
++
++
++def header_digest(newline):
++    return hashlib.sha256(
++        canonical_json_bytes(header_record(newline))).hexdigest()
++
++
++def header_length(newline):
++    return len(canonical_json_bytes(header_record(newline))) + 1
++
++
++def new_checkpoint(newline):
++    return {
++        'version': VERSION,
++        'newline': newline,
++        'sequence': 0,
++        'chars': 0,
++        'bytes': 0,
++        'pending': None,
++        'digest': header_digest(newline),
++        'closed': False,
++        'offset': header_length(newline),
++    }
++
++
++def validate_checkpoint(checkpoint):
++    def bad(msg):
++        return JournalError('state', 'invalid checkpoint: ' + msg)
++
++    if not isinstance(checkpoint, dict):
++        raise bad('not a dict')
++    if set(checkpoint.keys()) != _CHECKPOINT_KEYS:
++        raise bad('wrong keys')
++    cp = dict(checkpoint)
++    if type(cp['version']) is not int or cp['version'] != VERSION:
++        raise bad('version')
++    newline = cp['newline']
++    if not isinstance(newline, str) or newline not in NEWLINE_POLICIES:
++        raise bad('newline')
++    for key in ('sequence', 'chars', 'bytes', 'offset'):
++        if not is_counter(cp[key]):
++            raise bad(key)
++    if cp['offset'] < 1:
++        raise bad('offset')
++    pending = cp['pending']
++    if pending is not None and not is_valid_name(pending):
++        raise bad('pending')
++    if not is_digest(cp['digest']):
++        raise bad('digest')
++    if type(cp['closed']) is not bool:
++        raise bad('closed')
++    if not cp['chars'] <= cp['bytes'] <= 4 * cp['chars']:
++        raise bad('chars/bytes')
++    if pending is not None and (newline == 'preserve' or cp['closed']):
++        raise bad('pending not allowed')
++    if cp['sequence'] == 0:
++        if (cp['chars'] != 0 or cp['bytes'] != 0 or pending is not None
++                or cp['closed'] or cp['digest'] != header_digest(newline)
++                or cp['offset'] != header_length(newline)):
++            raise bad('sequence 0')
++    elif cp['offset'] <= header_length(newline):
++        raise bad('offset')
++    return cp
++
++
++def _check_newline(newline):
++    if not isinstance(newline, str) or newline not in NEWLINE_POLICIES:
++        raise JournalError('option', 'invalid newline: %r' % (newline,))
++
++
++def _read_state(state, newline):
++    if state is None:
++        return 0, 0, None
++    if not isinstance(state, Mapping):
++        raise JournalError('state', 'state is not a mapping')
++    for key in ('chars', 'bytes', 'pending'):
++        if key not in state:
++            raise JournalError('state', 'missing state key %r' % key)
++    if 'newline' in state and state['newline'] != newline:
++        raise JournalError('option', 'newline conflicts with state')
++    chars, nbytes, pending = state['chars'], state['bytes'], state['pending']
++    if not is_counter(chars) or not is_counter(nbytes):
++        raise JournalError('state', 'invalid counters')
++    if pending is not None:
++        if not is_valid_name(pending) or newline == 'preserve':
++            raise JournalError('state', 'invalid pending')
++    return chars, nbytes, pending
++
++
++def _validate_pair(pair):
++    if not isinstance(pair, (list, tuple)) or len(pair) != 2:
++        raise JournalError('token', 'invalid input pair')
++    ttype, value = pair
++    if not isinstance(ttype, _TokenType):
++        raise JournalError('token', 'invalid token type')
++    if not isinstance(value, str):
++        raise JournalError('token', 'token value is not a str')
++    if has_surrogate(value):
++        raise JournalError('token', 'token value contains a surrogate')
++    return canonical_name(ttype), value
++
++
++class _RowBuilder:
++    def __init__(self, chars, nbytes):
++        self.rows = []
++        self.chars = chars
++        self.bytes = nbytes
++        self.emitted = 0
++
++    def emit(self, name, text):
++        if not text:
++            return
++        nchars = len(text)
++        nbytes = len(text.encode('utf-8'))
++        if self.chars + nchars > LIMIT or self.bytes + nbytes > LIMIT:
++            raise JournalError('limit', 'counter overflow')
++        self.emitted += nchars
++        if self.emitted > MAX_FRAME_CODEPOINTS:
++            raise JournalError('limit', 'too many code points in frame')
++        if self.rows and self.rows[-1][0] == name:
++            self.rows[-1][1] += text
++        else:
++            if len(self.rows) >= MAX_FRAME_ROWS:
++                raise JournalError('limit', 'too many rows in frame')
++            self.rows.append([name, text, self.chars, self.bytes])
++        self.chars += nchars
++        self.bytes += nbytes
++
++
++def normalize_batch(tokens, *, newline, state=None):
++    _check_newline(newline)
++    chars, nbytes, pending = _read_state(state, newline)
++    builder = _RowBuilder(chars, nbytes)
++    count = 0
++    codepoints = 0
++    for pair in tokens:
++        count += 1
++        if count > MAX_BATCH_PAIRS:
++            raise JournalError('limit', 'too many pairs in batch')
++        name, value = _validate_pair(pair)
++        codepoints += len(value)
++        if codepoints > MAX_BATCH_CODEPOINTS:
++            raise JournalError('limit', 'too many code points in batch')
++        if newline == 'preserve':
++            builder.emit(name, value)
++            continue
++        if not value:
++            continue
++        if pending is not None:
++            builder.emit(pending, '\n')
++            pending = None
++            if value[0] == '\n':
++                value = value[1:]
++        if value.endswith('\r'):
++            pending = name
++            value = value[:-1]
++        builder.emit(name, value.replace('\r\n', '\n').replace('\r', '\n'))
++    new_state = {'newline': newline, 'chars': builder.chars,
++                 'bytes': builder.bytes, 'pending': pending}
++    return builder.rows, new_state
++
++
++def finish_rows(chars, nbytes, pending):
++    """Return (rows, chars, bytes) resolving a pending CR (section 4.4)."""
++    if pending is None:
++        return [], chars, nbytes
++    if chars + 1 > LIMIT or nbytes + 1 > LIMIT:
++        raise JournalError('limit', 'counter overflow')
++    return [[pending, '\n', chars, nbytes]], chars + 1, nbytes + 1
+diff --git a/pygments/formatters/tokenjournal.py b/pygments/formatters/tokenjournal.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..a5a2b74271f21dc8fe80829273fdd5ac6a2a6395
+--- /dev/null
++++ b/pygments/formatters/tokenjournal.py
+@@ -0,0 +1,154 @@
++"""
++    pygments.formatters.tokenjournal
++    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
++
++    Binary token journal formatter with committed frames, checkpoints and
++    recovery.
++
++    :copyright: Copyright 2006-2024 by the Pygments team, see AUTHORS.
++    :license: BSD, see LICENSE for details.
++"""
++
++from pygments.formatter import Formatter
++from pygments.util import OptionError
++from pygments.formatters._tokenjournal_state import (
++    LIMIT, NEWLINE_POLICIES, MAX_BATCH_PAIRS, new_checkpoint,
++    validate_checkpoint, normalize_batch, finish_rows)
++from pygments.formatters._tokenjournal_codec import (
++    JournalError, JournalReadResult, read_token_journal, header_bytes,
++    encode_frame)
++
++# Only formatter classes may be listed here (pygments.formatters loads every
++# name in __all__ as a formatter); the journal helpers are re-exported as
++# plain module attributes.
++__all__ = ['TokenJournalFormatter']
++
++
++class JournalWriter:
++    """Transactional batch writer of token journals."""
++
++    def __init__(self, outfile, *, newline=None, checkpoint=None):
++        if newline is not None and (not isinstance(newline, str)
++                                    or newline not in NEWLINE_POLICIES):
++            raise JournalError('option', 'invalid newline: %r' % (newline,))
++        self._outfile = outfile
++        self._failed = False
++        if checkpoint is not None:
++            state = validate_checkpoint(checkpoint)
++            if state['closed']:
++                raise JournalError('state', 'checkpoint is closed')
++            if newline is not None and state['newline'] != newline:
++                raise JournalError('option', 'newline conflicts with checkpoint')
++            self._state = state
++        else:
++            if newline is None:
++                newline = 'preserve'
++            self._state = new_checkpoint(newline)
++            outfile.write(header_bytes(newline))
++
++    @property
++    def sequence(self):
++        return self._state['sequence']
++
++    def _check_open(self):
++        if self._state['closed']:
++            raise JournalError('state', 'journal is closed')
++        if self._failed:
++            raise JournalError('state', 'writer failed')
++
++    def _commit(self, rows, chars, nbytes, pending, final):
++        state = self._state
++        sequence = state['sequence'] + 1
++        if sequence > LIMIT:
++            raise JournalError('limit', 'sequence overflow')
++        line, digest = encode_frame(state['digest'], sequence, rows,
++                                    pending, final)
++        if state['offset'] + len(line) > LIMIT:
++            raise JournalError('limit', 'offset overflow')
++        try:
++            self._outfile.write(line)
++        except BaseException:
++            self._failed = True
++            raise
++        new = dict(state)
++        new.update(sequence=sequence, chars=chars, bytes=nbytes,
++                   pending=pending, digest=digest, closed=final,
++                   offset=state['offset'] + len(line))
++        self._state = new
++
++    def write_batch(self, tokens):
++        self._check_open()
++        iterator = iter(tokens)
++        try:
++            rows, st = normalize_batch(iterator,
++                                       newline=self._state['newline'],
++                                       state=self._state)
++        except JournalError:
++            raise
++        except BaseException:
++            self._failed = True
++            raise
++        self._commit(rows, st['chars'], st['bytes'], st['pending'], False)
++
++    def finish(self):
++        self._check_open()
++        state = self._state
++        rows, chars, nbytes = finish_rows(state['chars'], state['bytes'],
++                                          state['pending'])
++        self._commit(rows, chars, nbytes, None, True)
++
++    def checkpoint(self):
++        return dict(self._state)
++
++
++class TokenJournalFormatter(Formatter):
++    """
++    Format tokens as a binary token journal with offsets, checkpoints and
++    recovery.
++
++    Options: `newline` (``'preserve'`` or ``'lf'``) and `batch_size`
++    (1 to 1024 input pairs per frame).
++
++    .. versionadded:: 2.19
++    """
++    name = 'Token journal'
++    aliases = ['tokenjournal']
++    filenames = ['*.ptj']
++    unicodeoutput = False
++
++    def __init__(self, **options):
++        # style, full and every other generic option are accepted and ignored,
++        # so the base class must not validate options the journal never uses.
++        base = dict((k, v) for k, v in options.items()
++                    if k not in ('style', 'full'))
++        Formatter.__init__(self, **base)
++        self.options = options
++        # the journal is always binary ASCII output
++        self.encoding = 'ascii'
++        newline = options.get('newline', 'preserve')
++        if not isinstance(newline, str) or newline not in NEWLINE_POLICIES:
++            raise OptionError('newline must be one of %s, not %r'
++                              % (', '.join(NEWLINE_POLICIES), newline))
++        self.newline = newline
++        size = options.get('batch_size', MAX_BATCH_PAIRS)
++        if isinstance(size, str):
++            if not (size.isascii() and size.isdigit()):
++                raise OptionError('invalid batch_size: %r' % (size,))
++            size = int(size)
++        elif type(size) is not int:
++            raise OptionError('invalid batch_size: %r' % (size,))
++        if not 1 <= size <= MAX_BATCH_PAIRS:
++            raise OptionError('batch_size out of range: %r' % (size,))
++        self.batch_size = size
++
++    def format(self, tokensource, outfile):
++        writer = JournalWriter(outfile, newline=self.newline)
++        batch = []
++        for pair in tokensource:
++            batch.append(pair)
++            if len(batch) >= self.batch_size:
++                writer.write_batch(batch)
++                batch = []
++        if batch:
++            writer.write_batch(batch)
++        writer.finish()

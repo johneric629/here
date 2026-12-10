@@ -1,0 +1,1136 @@
+diff --git a/nltk/stem/ledger.py b/nltk/stem/ledger.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..053d7e056630fccf014d1937778a6c24725cee0e
+--- /dev/null
++++ b/nltk/stem/ledger.py
+@@ -0,0 +1,241 @@
++# Natural Language Toolkit: Bounded idempotency ledger for routed stemming
++#
++# Copyright (C) 2001-2026 NLTK Project
++# URL: <https://www.nltk.org/>
++# For license information, see LICENSE.TXT
++"""
++A bounded idempotency ledger over a :class:`nltk.stem.routing.StemRouter`.
++
++See ``docs/stem_stream.md`` for the normative contract.
++"""
++
++import copy
++import json
++import math
++
++from nltk.stem.routing import (
++    StemError,
++    StemRouter,
++    _canonical_name,
++    _is_int,
++    _is_scalar,
++)
++
++__all__ = ["StemLedger"]
++
++_MAX_INT = 9007199254740991
++_MAX_DEPTH = 32
++_RECORD_KEYS = frozenset(["id", "token", "language", "meta"])
++_SNAPSHOT_KEYS = frozenset(
++    ["version", "router", "replay_window", "next_sequence", "receipts"]
++)
++_RECEIPT_KEYS = frozenset(["record", "sequence", "result"])
++
++
++def _input_error(message):
++    return StemError("input", message)
++
++
++def _copy_value(value, depth, active):
++    if value is None or isinstance(value, bool):
++        return value
++    if isinstance(value, str):
++        if not _is_scalar(value):
++            raise _input_error("metadata strings must be scalar")
++        return str(value)
++    if isinstance(value, int):
++        if abs(value) > _MAX_INT:
++            raise _input_error("metadata integer out of range")
++        return int(value)
++    if isinstance(value, float):
++        if not math.isfinite(value):
++            raise _input_error("metadata float must be finite")
++        return float(value)
++    if isinstance(value, (list, dict)):
++        if depth > _MAX_DEPTH:
++            raise _input_error("metadata nested too deeply")
++        marker = id(value)
++        if marker in active:
++            raise _input_error("cyclic metadata")
++        active.add(marker)
++        try:
++            if isinstance(value, list):
++                return [_copy_value(item, depth + 1, active) for item in value]
++            result = {}
++            for key, item in value.items():
++                if not _is_scalar(key):
++                    raise _input_error("metadata keys must be scalar strings")
++                result[str(key)] = _copy_value(item, depth + 1, active)
++            return result
++        finally:
++            active.discard(marker)
++    raise _input_error("unsupported metadata value")
++
++
++def _canonical_record(record):
++    if not isinstance(record, dict):
++        raise _input_error("record must be a dict")
++    for key in record:
++        if key not in _RECORD_KEYS:
++            raise _input_error("unknown record key")
++    if "id" not in record or "token" not in record:
++        raise _input_error("record requires id and token")
++    ident = record["id"]
++    if not _is_scalar(ident) or not 1 <= len(ident) <= 128:
++        raise _input_error("invalid id")
++    token = record["token"]
++    if not _is_scalar(token):
++        raise _input_error("invalid token")
++    language = record.get("language")
++    if language is not None:
++        language = _canonical_name(language)
++        if language is None:
++            raise _input_error("malformed language request")
++    meta = record.get("meta", {})
++    if not isinstance(meta, dict):
++        raise _input_error("meta must be a dict")
++    meta = _copy_value(meta, 0, set())
++    return {"id": str(ident), "token": str(token), "language": language, "meta": meta}
++
++
++def _identity(value):
++    return json.dumps(
++        value, sort_keys=True, ensure_ascii=True, allow_nan=False, separators=(",", ":")
++    )
++
++
++class StemLedger:
++    """Bounded idempotency ledger applying records through a router."""
++
++    def __init__(self, router, *, replay_window=128):
++        if not isinstance(router, StemRouter):
++            raise StemError("config", "router must be a StemRouter")
++        if not _is_int(replay_window) or not 1 <= replay_window <= 4096:
++            raise StemError("config", "replay_window must be an int in 1..4096")
++        self._router = router
++        self._window = replay_window
++        self._next = 0
++        self._receipts = []
++        self._by_id = {}
++
++    @staticmethod
++    def _event(receipt, replay):
++        return {
++            "id": receipt["record"]["id"],
++            "sequence": receipt["sequence"],
++            "replay": replay,
++            "result": copy.deepcopy(receipt["result"]),
++            "meta": copy.deepcopy(receipt["record"]["meta"]),
++        }
++
++    def _append(self, record, key, result):
++        receipt = {
++            "record": record,
++            "sequence": self._next,
++            "result": result,
++            "key": key,
++        }
++        self._receipts.append(receipt)
++        self._by_id[record["id"]] = receipt
++        while len(self._receipts) > self._window:
++            old = self._receipts.pop(0)
++            del self._by_id[old["record"]["id"]]
++        self._next += 1
++        return receipt
++
++    def apply(self, record):
++        canon = _canonical_record(record)
++        key = _identity(canon)
++        existing = self._by_id.get(canon["id"])
++        if existing is not None:
++            if existing["key"] == key:
++                return self._event(existing, True)
++            raise StemError("conflict", "id already applied with different content")
++        result = self._router.analyze(canon["token"], canon["language"])
++        receipt = self._append(canon, key, result)
++        return self._event(receipt, False)
++
++    def snapshot(self):
++        return {
++            "version": 1,
++            "router": self._router.configuration(),
++            "replay_window": self._window,
++            "next_sequence": self._next,
++            "receipts": [
++                {
++                    "record": copy.deepcopy(r["record"]),
++                    "sequence": r["sequence"],
++                    "result": copy.deepcopy(r["result"]),
++                }
++                for r in self._receipts
++            ],
++        }
++
++    @classmethod
++    def from_snapshot(cls, data):
++        try:
++            return cls._restore(data)
++        except StemError as exc:
++            if exc.code == "checkpoint":
++                raise
++            raise StemError("checkpoint", "invalid ledger checkpoint: %s" % exc) from exc
++        except (TypeError, ValueError, RecursionError, OverflowError) as exc:
++            raise StemError("checkpoint", "invalid ledger checkpoint") from exc
++
++    @classmethod
++    def _restore(cls, data):
++        def bad(message):
++            return StemError("checkpoint", message)
++
++        if not isinstance(data, dict) or set(data) != _SNAPSHOT_KEYS:
++            raise bad("ledger checkpoint must have exactly the documented keys")
++        version = data["version"]
++        if not _is_int(version) or version != 1:
++            raise bad("unsupported version")
++        window = data["replay_window"]
++        if not _is_int(window) or not 1 <= window <= 4096:
++            raise bad("replay_window out of range")
++        next_sequence = data["next_sequence"]
++        if not _is_int(next_sequence) or next_sequence < 0:
++            raise bad("next_sequence must be a nonnegative int")
++        receipts = data["receipts"]
++        if not isinstance(receipts, list):
++            raise bad("receipts must be a list")
++        if len(receipts) != min(next_sequence, window):
++            raise bad("wrong number of receipts")
++        config = data["router"]
++        if not isinstance(config, dict):
++            raise bad("router must be a dict")
++        router = StemRouter.from_config(copy.deepcopy(config))
++        if _identity(router.configuration()) != _identity(config):
++            raise bad("router configuration is not canonical")
++        ledger = cls(router, replay_window=window)
++        first = next_sequence - len(receipts)
++        seen = set()
++        restored = []
++        for index, receipt in enumerate(receipts):
++            if not isinstance(receipt, dict) or set(receipt) != _RECEIPT_KEYS:
++                raise bad("malformed receipt")
++            sequence = receipt["sequence"]
++            if not _is_int(sequence) or sequence != first + index:
++                raise bad("receipt sequences are not a consecutive suffix")
++            record = _canonical_record(receipt["record"])
++            if record["id"] in seen:
++                raise bad("duplicate receipt id")
++            seen.add(record["id"])
++            result = router.analyze(record["token"], record["language"])
++            stored = receipt["result"]
++            if not isinstance(stored, dict) or _identity(stored) != _identity(result):
++                raise bad("stored result does not match the router")
++            restored.append((record, sequence, result))
++        for record, sequence, result in restored:
++            entry = {
++                "record": record,
++                "sequence": sequence,
++                "result": result,
++                "key": _identity(record),
++            }
++            ledger._receipts.append(entry)
++            ledger._by_id[record["id"]] = entry
++        ledger._next = next_sequence
++        return ledger
+diff --git a/nltk/stem/routing.py b/nltk/stem/routing.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..077b20921d0ddc92e8a941d2f5d1202ab2106de2
+--- /dev/null
++++ b/nltk/stem/routing.py
+@@ -0,0 +1,346 @@
++# Natural Language Toolkit: Configurable stemming routes
++#
++# Copyright (C) 2001-2026 NLTK Project
++# URL: <https://www.nltk.org/>
++# For license information, see LICENSE.TXT
++"""
++Named language routes over existing NLTK stemmers.
++
++See ``docs/stem_stream.md`` for the normative contract.
++"""
++
++import re
++import unicodedata
++
++from nltk.stem.api import StemmerI
++
++__all__ = ["StemError", "StemRouter"]
++
++
++class StemError(ValueError):
++    """Error raised by the routed stemming subsystem."""
++
++    def __init__(self, code, message):
++        if not isinstance(code, str) or not isinstance(message, str):
++            raise TypeError("StemError code and message must be str")
++        super().__init__(message)
++        self.code = code
++        self.message = message
++
++    def __str__(self):
++        return self.message
++
++
++_NAME_RE = re.compile(r"[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*")
++_ALGORITHMS = ("porter", "cistem", "lancaster", "regexp")
++_NORMALIZATIONS = ("NFC", "NFKC", "none")
++_SPEC_KEYS = frozenset(
++    ["algorithm", "normalization", "casefold", "stopwords", "exceptions", "options"]
++)
++_PORTER_MODES = ("NLTK_EXTENSIONS", "MARTIN_EXTENSIONS", "ORIGINAL_ALGORITHM")
++
++
++def _is_scalar(value):
++    return isinstance(value, str) and not any(
++        "\ud800" <= ch <= "\udfff" for ch in value
++    )
++
++
++def _canonical_name(name):
++    """Return the canonical form of ``name`` or ``None`` if malformed."""
++    if not isinstance(name, str) or len(name) > 63:
++        return None
++    if not name.isascii() or _NAME_RE.fullmatch(name) is None:
++        return None
++    return name.replace("_", "-").lower()
++
++
++def _is_int(value):
++    return isinstance(value, int) and not isinstance(value, bool)
++
++
++def _config_error(message):
++    return StemError("config", message)
++
++
++def _transform(normalization, casefold, token):
++    if normalization != "none":
++        token = unicodedata.normalize(normalization, token)
++    if casefold:
++        token = token.casefold()
++        if normalization != "none":
++            token = unicodedata.normalize(normalization, token)
++    return token
++
++
++def _build_backend(algorithm, options):
++    if not isinstance(options, dict):
++        raise _config_error("options must be a dict")
++    for key in options:
++        if not isinstance(key, str):
++            raise _config_error("option names must be str")
++    if algorithm == "porter":
++        allowed = {"mode", "to_lowercase"}
++    elif algorithm == "cistem":
++        allowed = {"case_insensitive"}
++    elif algorithm == "lancaster":
++        allowed = {"strip_prefix_flag"}
++    else:
++        allowed = {"pattern", "min"}
++    for key in options:
++        if key not in allowed:
++            raise _config_error("unknown option %r for %s" % (key, algorithm))
++    try:
++        if algorithm == "porter":
++            from nltk.stem.porter import PorterStemmer
++
++            mode = options.get("mode", "NLTK_EXTENSIONS")
++            if mode not in _PORTER_MODES or not isinstance(mode, str):
++                raise _config_error("invalid porter mode")
++            lower = options.get("to_lowercase", True)
++            if not isinstance(lower, bool):
++                raise _config_error("to_lowercase must be a bool")
++            stemmer = PorterStemmer(mode=mode)
++            return lambda word: stemmer.stem(word, to_lowercase=lower)
++        if algorithm == "cistem":
++            from nltk.stem.cistem import Cistem
++
++            flag = options.get("case_insensitive", False)
++            if not isinstance(flag, bool):
++                raise _config_error("case_insensitive must be a bool")
++            stemmer = Cistem(case_insensitive=flag)
++            return stemmer.stem
++        if algorithm == "lancaster":
++            from nltk.stem.lancaster import LancasterStemmer
++
++            flag = options.get("strip_prefix_flag", False)
++            if not isinstance(flag, bool):
++                raise _config_error("strip_prefix_flag must be a bool")
++            stemmer = LancasterStemmer(strip_prefix_flag=flag)
++            return stemmer.stem
++        from nltk.stem.regexp import RegexpStemmer
++
++        if "pattern" not in options:
++            raise _config_error("regexp requires a pattern")
++        pattern = options["pattern"]
++        if not _is_scalar(pattern):
++            raise _config_error("pattern must be a str")
++        minimum = options.get("min", 0)
++        if not _is_int(minimum) or minimum < 0:
++            raise _config_error("min must be a nonnegative int")
++        try:
++            re.compile(pattern)
++        except (re.error, RecursionError, OverflowError, ValueError) as exc:
++            raise _config_error("pattern does not compile") from exc
++        stemmer = RegexpStemmer(pattern, min=minimum)
++        return stemmer.stem
++    except StemError:
++        raise
++    except Exception as exc:
++        raise _config_error("cannot build backend: %s" % exc) from exc
++
++
++class _Route:
++    __slots__ = ("spec", "backend", "stopset", "exmap")
++
++    def __init__(self, spec):
++        if not isinstance(spec, dict):
++            raise _config_error("route specification must be a dict")
++        for key in spec:
++            if key not in _SPEC_KEYS:
++                raise _config_error("unknown route key %r" % (key,))
++        if "algorithm" not in spec:
++            raise _config_error("route requires an algorithm")
++        algorithm = spec["algorithm"]
++        if not isinstance(algorithm, str) or algorithm not in _ALGORITHMS:
++            raise _config_error("unknown algorithm")
++        normalization = spec.get("normalization", "NFC")
++        if not isinstance(normalization, str) or normalization not in _NORMALIZATIONS:
++            raise _config_error("unknown normalization")
++        casefold = spec.get("casefold", False)
++        if not isinstance(casefold, bool):
++            raise _config_error("casefold must be a bool")
++        stopwords = spec.get("stopwords", [])
++        if not isinstance(stopwords, list):
++            raise _config_error("stopwords must be a list")
++        for word in stopwords:
++            if not _is_scalar(word):
++                raise _config_error("stopwords must be scalar strings")
++        exceptions = spec.get("exceptions", {})
++        if not isinstance(exceptions, dict):
++            raise _config_error("exceptions must be a dict")
++        exmap = {}
++        for key, value in exceptions.items():
++            if not _is_scalar(key) or not _is_scalar(value):
++                raise _config_error("exceptions must map str to str")
++            tkey = _transform(normalization, casefold, key)
++            if tkey in exmap and exmap[tkey] != value:
++                raise _config_error("colliding exception keys")
++            exmap[tkey] = value
++        options = spec.get("options", {})
++        self.backend = _build_backend(algorithm, options)
++        self.stopset = frozenset(
++            _transform(normalization, casefold, w) for w in stopwords
++        )
++        self.exmap = exmap
++        self.spec = {
++            "algorithm": algorithm,
++            "casefold": casefold,
++            "exceptions": {k: exceptions[k] for k in sorted(exceptions)},
++            "normalization": normalization,
++            "options": {k: options[k] for k in sorted(options)},
++            "stopwords": sorted(set(stopwords)),
++        }
++
++    def run(self, token):
++        spec = self.spec
++        normalized = _transform(spec["normalization"], spec["casefold"], token)
++        if normalized in self.stopset:
++            return normalized, token, "stopword"
++        if normalized in self.exmap:
++            return normalized, self.exmap[normalized], "exception"
++        try:
++            stem = self.backend(normalized)
++        except Exception as exc:
++            raise StemError("backend", "stemmer failed: %s" % exc) from exc
++        if not isinstance(stem, str):
++            raise StemError("backend", "stemmer returned a non-string")
++        return normalized, stem, "stemmer"
++
++
++class StemRouter(StemmerI):
++    """Route tokens to existing NLTK stemmers by language name."""
++
++    def __init__(self, routes, *, aliases=None, default=None, unknown="error"):
++        if not isinstance(routes, dict) or not routes:
++            raise _config_error("routes must be a nonempty dict")
++        built = {}
++        for name, spec in routes.items():
++            canon = _canonical_name(name)
++            if canon is None:
++                raise _config_error("malformed route name")
++            if canon in built:
++                raise _config_error("duplicate route name")
++            built[canon] = _Route(spec)
++        if aliases is None:
++            aliases = {}
++        if not isinstance(aliases, dict):
++            raise _config_error("aliases must be a dict")
++        amap = {}
++        for name, target in aliases.items():
++            canon = _canonical_name(name)
++            ctarget = _canonical_name(target)
++            if canon is None or ctarget is None:
++                raise _config_error("malformed alias")
++            if canon in amap:
++                raise _config_error("duplicate alias name")
++            if canon in built:
++                raise _config_error("name is both a route and an alias")
++            amap[canon] = ctarget
++        terminals = {}
++        for name in amap:
++            seen = {name}
++            current = amap[name]
++            while current not in built:
++                if current not in amap:
++                    raise _config_error("alias chain does not end at a route")
++                if current in seen:
++                    raise _config_error("alias cycle")
++                seen.add(current)
++                current = amap[current]
++            terminals[name] = current
++        if unknown not in ("error", "identity") or not isinstance(unknown, str):
++            raise _config_error("unknown mode must be 'error' or 'identity'")
++        cdefault = None
++        if default is not None:
++            cdefault = _canonical_name(default)
++            if cdefault is None:
++                raise _config_error("malformed default")
++            if cdefault not in built and cdefault not in terminals:
++                raise _config_error("default resolves to nothing")
++        self._routes = built
++        self._aliases = amap
++        self._terminals = terminals
++        self._default = cdefault
++        self._unknown = unknown
++
++    @classmethod
++    def from_config(cls, config):
++        if not isinstance(config, dict):
++            raise _config_error("configuration must be a dict")
++        for key in config:
++            if key not in ("routes", "aliases", "default", "unknown"):
++                raise _config_error("unknown configuration key")
++        if "routes" not in config:
++            raise _config_error("configuration requires routes")
++        return cls(
++            config["routes"],
++            aliases=config.get("aliases"),
++            default=config.get("default"),
++            unknown=config.get("unknown", "error"),
++        )
++
++    def _lookup(self, name):
++        if name in self._routes:
++            return name
++        return self._terminals.get(name)
++
++    def _canonical_request(self, language):
++        if language is None:
++            return None
++        canon = _canonical_name(language)
++        if canon is None:
++            raise StemError("input", "malformed language request")
++        return canon
++
++    def _resolve_canonical(self, canon):
++        found = None
++        if canon is None:
++            if self._default is not None:
++                found = self._lookup(self._default)
++        else:
++            segments = canon.split("-")
++            for size in range(len(segments), 0, -1):
++                found = self._lookup("-".join(segments[:size]))
++                if found is not None:
++                    break
++        if found is None and self._unknown == "error":
++            raise StemError("route", "no route for the language request")
++        return found
++
++    def resolve(self, language=None):
++        return self._resolve_canonical(self._canonical_request(language))
++
++    def analyze(self, token, language=None):
++        if not _is_scalar(token):
++            raise StemError("input", "token must be a scalar str")
++        canon = self._canonical_request(language)
++        route = self._resolve_canonical(canon)
++        if route is None:
++            normalized, stem, source = token, token, "unknown"
++        else:
++            normalized, stem, source = self._routes[route].run(token)
++        return {
++            "token": token,
++            "language": canon,
++            "route": route,
++            "normalized": normalized,
++            "stem": stem,
++            "source": source,
++        }
++
++    def stem(self, token, language=None):
++        return self.analyze(token, language)["stem"]
++
++    def configuration(self):
++        import copy
++
++        return {
++            "aliases": {k: self._aliases[k] for k in sorted(self._aliases)},
++            "default": self._default,
++            "routes": {
++                name: copy.deepcopy(self._routes[name].spec)
++                for name in sorted(self._routes)
++            },
++            "unknown": self._unknown,
++        }
+diff --git a/nltk/stem/stream.py b/nltk/stem/stream.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..728f4948e1cb4dc6bd27aa095b7525b4bd1946cf
+--- /dev/null
++++ b/nltk/stem/stream.py
+@@ -0,0 +1,263 @@
++# Natural Language Toolkit: Resumable JSON Lines stemming streams
++#
++# Copyright (C) 2001-2026 NLTK Project
++# URL: <https://www.nltk.org/>
++# For license information, see LICENSE.TXT
++"""
++Resumable UTF-8 JSON Lines byte framing over a
++:class:`nltk.stem.ledger.StemLedger`.
++
++See ``docs/stem_stream.md`` for the normative contract.
++"""
++
++import json
++import math
++import re
++
++from nltk.stem.ledger import StemLedger
++from nltk.stem.routing import StemError, _is_int
++
++__all__ = ["StemStream"]
++
++_MAX_LINE_LIMIT = 16777216
++_SNAPSHOT_KEYS = frozenset(
++    [
++        "version",
++        "ledger",
++        "max_line_bytes",
++        "offset",
++        "line",
++        "pending_size",
++        "pending_hex",
++        "closed",
++    ]
++)
++_HEX_RE = re.compile(r"(?:[0-9a-f]{2})*")
++_LEDGER_CODES = frozenset(["input", "conflict", "route", "backend"])
++
++
++class _BadJSON(ValueError):
++    pass
++
++
++def _pairs_hook(pairs):
++    result = {}
++    for key, value in pairs:
++        if key in result:
++            raise _BadJSON("duplicate key")
++        result[key] = value
++    return result
++
++
++def _parse_constant(name):
++    raise _BadJSON("non-finite constant")
++
++
++def _parse_float(text):
++    value = float(text)
++    if not math.isfinite(value):
++        raise _BadJSON("non-finite number")
++    return value
++
++
++def _parse_int(text):
++    value = int(text)
++    try:
++        float(value)
++    except OverflowError as exc:
++        raise _BadJSON("non-finite number") from exc
++    return value
++
++
++def _parse_json(text):
++    if text.startswith("﻿"):
++        raise _BadJSON("BOM")
++    return json.loads(
++        text,
++        object_pairs_hook=_pairs_hook,
++        parse_constant=_parse_constant,
++        parse_float=_parse_float,
++        parse_int=_parse_int,
++    )
++
++
++class StemStream:
++    """Resumable UTF-8 JSON Lines framer feeding a :class:`StemLedger`."""
++
++    def __init__(self, ledger, *, max_line_bytes=65536):
++        if not isinstance(ledger, StemLedger):
++            raise StemError("config", "ledger must be a StemLedger")
++        if not _is_int(max_line_bytes) or not 1 <= max_line_bytes <= _MAX_LINE_LIMIT:
++            raise StemError("config", "max_line_bytes out of range")
++        self._ledger = ledger
++        self._max = max_line_bytes
++        self._offset = 0
++        self._line = 1
++        self._pending = bytearray()
++        self._pending_size = 0
++        self._closed = False
++
++    @property
++    def ledger(self):
++        return self._ledger
++
++    def _append(self, chunk):
++        if not chunk:
++            return
++        self._pending_size += len(chunk)
++        if self._pending is None:
++            return
++        size = self._pending_size
++        limit = self._max + 1
++        if size > limit or (size == limit and chunk[-1] != 0x0D):
++            self._pending = None
++        else:
++            self._pending.extend(chunk)
++
++    def _process(self, payload):
++        if payload is None or len(payload) > self._max:
++            return {"code": "limit"}
++        try:
++            text = payload.decode("utf-8", "strict")
++        except UnicodeDecodeError:
++            return {"code": "utf8"}
++        try:
++            value = _parse_json(text)
++        except (ValueError, RecursionError, OverflowError):
++            return {"code": "json"}
++        try:
++            return {"event": self._ledger.apply(value)}
++        except StemError as exc:
++            code = exc.code if exc.code in _LEDGER_CODES else "input"
++            return {"code": code}
++
++    def _emit(self, events, payload, start, end):
++        outcome = self._process(payload)
++        if "event" in outcome:
++            event = {
++                "type": "stem",
++                "line": self._line,
++                "start": start,
++                "end": end,
++                "event": outcome["event"],
++            }
++        else:
++            event = {
++                "type": "error",
++                "line": self._line,
++                "start": start,
++                "end": end,
++                "code": outcome["code"],
++            }
++        events.append(event)
++        self._line += 1
++        self._pending = bytearray()
++        self._pending_size = 0
++
++    def feed(self, data, *, final=False):
++        if self._closed:
++            raise StemError("closed", "the stream is closed")
++        if not isinstance(data, bytes):
++            raise StemError("input", "data must be bytes")
++        if not isinstance(final, bool):
++            raise StemError("input", "final must be a bool")
++        data = bytes(data)
++        events = []
++        pos = 0
++        size = len(data)
++        while pos < size:
++            idx = data.find(b"\n", pos)
++            if idx < 0:
++                self._append(data[pos:])
++                self._offset += size - pos
++                pos = size
++                break
++            self._append(data[pos:idx])
++            end = self._offset + (idx - pos) + 1
++            start = end - self._pending_size - 1
++            payload = None
++            if self._pending is not None:
++                payload = bytes(self._pending)
++                if payload.endswith(b"\r"):
++                    payload = payload[:-1]
++            self._offset = end
++            self._emit(events, payload, start, end)
++            pos = idx + 1
++        if final:
++            if self._pending_size > 0:
++                payload = None if self._pending is None else bytes(self._pending)
++                start = self._offset - self._pending_size
++                self._emit(events, payload, start, self._offset)
++            self._pending = bytearray()
++            self._pending_size = 0
++            self._closed = True
++        return events
++
++    def snapshot(self):
++        return {
++            "version": 1,
++            "ledger": self._ledger.snapshot(),
++            "max_line_bytes": self._max,
++            "offset": self._offset,
++            "line": self._line,
++            "pending_size": self._pending_size,
++            "pending_hex": None if self._pending is None else self._pending.hex(),
++            "closed": self._closed,
++        }
++
++    @classmethod
++    def from_snapshot(cls, data):
++        def bad(message):
++            return StemError("checkpoint", message)
++
++        if not isinstance(data, dict) or set(data) != _SNAPSHOT_KEYS:
++            raise bad("stream checkpoint must have exactly the documented keys")
++        version = data["version"]
++        if not _is_int(version) or version != 1:
++            raise bad("unsupported version")
++        max_line = data["max_line_bytes"]
++        if not _is_int(max_line) or not 1 <= max_line <= _MAX_LINE_LIMIT:
++            raise bad("max_line_bytes out of range")
++        offset = data["offset"]
++        pending_size = data["pending_size"]
++        line = data["line"]
++        closed = data["closed"]
++        if not _is_int(offset) or offset < 0:
++            raise bad("offset must be a nonnegative int")
++        if not _is_int(pending_size) or pending_size < 0:
++            raise bad("pending_size must be a nonnegative int")
++        if not _is_int(line) or line < 1:
++            raise bad("line must be an int >= 1")
++        if not isinstance(closed, bool):
++            raise bad("closed must be a bool")
++        if pending_size > offset or line > offset - pending_size + 1:
++            raise bad("inconsistent framing state")
++        pending_hex = data["pending_hex"]
++        if pending_hex is None:
++            if pending_size < max_line + 1 or closed:
++                raise bad("invalid discard state")
++            pending = None
++        elif isinstance(pending_hex, str):
++            if _HEX_RE.fullmatch(pending_hex) is None:
++                raise bad("pending_hex must be canonical lower-case hex")
++            pending = bytearray.fromhex(pending_hex)
++            if len(pending) != pending_size:
++                raise bad("pending_hex does not match pending_size")
++            if 0x0A in pending:
++                raise bad("pending bytes contain LF")
++            if len(pending) > max_line + 1:
++                raise bad("pending bytes too long")
++            if len(pending) == max_line + 1 and pending[-1] != 0x0D:
++                raise bad("pending bytes at the limit must end with CR")
++        else:
++            raise bad("pending_hex must be a str or None")
++        if closed and (pending_size != 0 or pending_hex != ""):
++            raise bad("closed stream must have empty pending values")
++        ledger = StemLedger.from_snapshot(data["ledger"])
++        stream = cls(ledger, max_line_bytes=max_line)
++        stream._offset = offset
++        stream._line = line
++        stream._pending = pending
++        stream._pending_size = pending_size
++        stream._closed = closed
++        return stream
+diff --git a/nltk/test/unit/test_stem_stream.py b/nltk/test/unit/test_stem_stream.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..17f2b0c2d648da893917486dfac22ebfbfa4f14b
+--- /dev/null
++++ b/nltk/test/unit/test_stem_stream.py
+@@ -0,0 +1,262 @@
++"""
++Tests for the routed stemming stream subsystem (docs/stem_stream.md).
++
++Executed as a script, this module contains a standard-library-only
++bootstrap so it can run offline without NLTK's third-party dependencies.
++The bootstrap is test scaffolding only.
++"""
++
++import json
++import os
++import sys
++import types
++import unittest
++
++
++def _bootstrap():
++    root = os.path.dirname(
++        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++    )
++    if root not in sys.path:
++        sys.path.insert(0, root)
++    try:
++        import nltk  # noqa: F401
++
++        return
++    except ImportError:
++        pass
++
++    class _Dead:
++        """Inert stand-in: usable as a flag or placeholder at import time,
++        but any real use of its methods raises."""
++
++        def __init__(self, name):
++            self._name = name
++
++        def __getattr__(self, attr):
++            if attr.startswith("__"):
++                raise AttributeError(attr)
++
++            def _fail(*args, **kwargs):
++                raise RuntimeError("stand-in %s.%s used" % (self._name, attr))
++
++            return _fail
++
++        def __call__(self, *args, **kwargs):
++            return _Dead(self._name + "()")
++
++        def __or__(self, other):
++            return self
++
++        __ror__ = __or__
++        __and__ = __or__
++        __rand__ = __or__
++
++    def _make(name):
++        module = types.ModuleType(name)
++
++        def _getattr(attr, _name=name):
++            if attr.startswith("__"):
++                raise AttributeError(attr)
++            return _Dead(_name + "." + attr)
++
++        module.__getattr__ = _getattr
++        return module
++
++    for name in ("regex", "defusedxml"):
++        try:
++            __import__(name)
++        except ImportError:
++            sys.modules[name] = _make(name)
++            if name == "defusedxml":
++                for sub in ("ElementTree", "cElementTree", "minidom"):
++                    child = _make(name + "." + sub)
++                    sys.modules[name + "." + sub] = child
++                    setattr(sys.modules[name], sub, child)
++    for key in [k for k in sys.modules if k == "nltk" or k.startswith("nltk.")]:
++        del sys.modules[key]
++    import nltk  # noqa: F401
++
++
++if __name__ == "__main__":
++    _bootstrap()
++
++from nltk.stem.api import StemmerI
++from nltk.stem.ledger import StemLedger
++from nltk.stem.routing import StemError, StemRouter
++from nltk.stem.stream import StemStream
++
++
++def _router(**kwargs):
++    return StemRouter(
++        {"en": {"algorithm": "porter"}, "de": {"algorithm": "cistem", "casefold": True}},
++        default="en",
++        **kwargs
++    )
++
++
++class RouterTests(unittest.TestCase):
++    def test_interface_and_stem(self):
++        router = _router()
++        self.assertIsInstance(router, StemmerI)
++        self.assertEqual(router.stem("caresses"), "caress")
++        self.assertEqual(router.stem("Caches", "de"), "cach")
++
++    def test_aliases(self):
++        router = StemRouter(
++            {"en": {"algorithm": "porter"}},
++            aliases={"en-us": "en", "en-gb": "en-us"},
++            default="en-us",
++        )
++        self.assertEqual(router.resolve("EN_GB"), "en")
++        self.assertEqual(router.resolve("en-us-x-y"), "en")
++        with self.assertRaises(StemError) as ctx:
++            router.resolve("fr")
++        self.assertEqual(ctx.exception.code, "route")
++        with self.assertRaises(StemError) as ctx:
++            router.resolve("e")
++        self.assertEqual(ctx.exception.code, "input")
++
++    def test_config_round_trip(self):
++        router = StemRouter(
++            {"xx": {"algorithm": "regexp", "options": {"pattern": "s$"},
++                   "stopwords": ["b", "a", "a"], "exceptions": {"Z": "y"}}},
++            aliases={"xy": "xx"},
++        )
++        config = router.configuration()
++        again = StemRouter.from_config(json.loads(json.dumps(config)))
++        self.assertEqual(json.dumps(again.configuration()), json.dumps(config))
++        self.assertEqual(config["routes"]["xx"]["stopwords"], ["a", "b"])
++
++    def test_config_errors(self):
++        for args in ([{}], [{"en": {"algorithm": "nope"}}], [[]]):
++            with self.assertRaises(StemError) as ctx:
++                StemRouter(*args)
++            self.assertEqual(ctx.exception.code, "config")
++        with self.assertRaises(StemError) as ctx:
++            StemRouter({"en": {"algorithm": "porter"}}, aliases={"a1": "bb"})
++        self.assertEqual(ctx.exception.code, "config")
++
++    def test_identity_and_error_type(self):
++        router = StemRouter({"en": {"algorithm": "porter"}}, unknown="identity")
++        record = router.analyze("Dogs", "fr")
++        self.assertEqual(record["route"], None)
++        self.assertEqual(record["source"], "unknown")
++        self.assertTrue(issubclass(StemError, ValueError))
++        with self.assertRaises(TypeError):
++            StemError(1, "x")
++
++
++class LedgerTests(unittest.TestCase):
++    def test_replay_conflict_eviction(self):
++        ledger = StemLedger(_router(), replay_window=2)
++        self.assertFalse(ledger.apply({"id": "a", "token": "running"})["replay"])
++        again = ledger.apply({"id": "a", "token": "running", "meta": {}})
++        self.assertEqual((again["sequence"], again["replay"]), (0, True))
++        with self.assertRaises(StemError) as ctx:
++            ledger.apply({"id": "a", "token": "other"})
++        self.assertEqual(ctx.exception.code, "conflict")
++        ledger.apply({"id": "b", "token": "x"})
++        ledger.apply({"id": "c", "token": "x"})
++        self.assertFalse(ledger.apply({"id": "a", "token": "other"})["replay"])
++
++    def test_snapshot_round_trip(self):
++        ledger = StemLedger(_router(), replay_window=3)
++        for i in range(5):
++            ledger.apply({"id": str(i), "token": "ponies", "meta": {"n": i}})
++        snap = json.loads(json.dumps(ledger.snapshot()))
++        restored = StemLedger.from_snapshot(snap)
++        self.assertEqual(restored.snapshot(), snap)
++        self.assertTrue(restored.apply({"id": "4", "token": "ponies",
++                                        "meta": {"n": 4}})["replay"])
++        bad = json.loads(json.dumps(snap))
++        bad["receipts"][0]["result"]["stem"] = "zzz"
++        with self.assertRaises(StemError) as ctx:
++            StemLedger.from_snapshot(bad)
++        self.assertEqual(ctx.exception.code, "checkpoint")
++
++    def test_meta_validation(self):
++        ledger = StemLedger(_router())
++        cyclic = {}
++        cyclic["a"] = cyclic
++        for meta in (cyclic, {"x": 2 ** 53}, {"x": float("nan")}, [1]):
++            with self.assertRaises(StemError) as ctx:
++                ledger.apply({"id": "m", "token": "t", "meta": meta})
++            self.assertEqual(ctx.exception.code, "input")
++
++
++class StreamTests(unittest.TestCase):
++    def make(self, **kwargs):
++        return StemStream(StemLedger(_router(), replay_window=4), **kwargs)
++
++    def test_frames(self):
++        stream = self.make(max_line_bytes=256)
++        data = (b'{"id":"1","token":"running"}\n'
++                b'\r\n'
++                b'\xff\xff\n'
++                b'{"id":"1","token":"other"}\n'
++                b'[1]\n'
++                b'{"a":1,"a":2}\n'
++                b'{"id":"3","token":"ponies"}')
++        events = stream.feed(data, final=True)
++        summary = [(e["line"], e["type"], e.get("code"), e["start"], e["end"])
++                   for e in events]
++        self.assertEqual(summary, [
++            (1, "stem", None, 0, 29), (2, "error", "json", 29, 31),
++            (3, "error", "utf8", 31, 34), (4, "error", "conflict", 34, 61),
++            (5, "error", "input", 61, 65), (6, "error", "json", 65, 79),
++            (7, "stem", None, 79, 106)])
++        with self.assertRaises(StemError) as ctx:
++            stream.feed("x")
++        self.assertEqual(ctx.exception.code, "closed")
++
++    def test_chunking_and_checkpoints(self):
++        data = '{"id":"a","token":"cafés"}\r\n{"id":"b","token":"dogs"}\n'.encode()
++        expected = self.make().feed(data, final=True)
++        for cut in range(len(data) + 1):
++            stream = self.make()
++            events = stream.feed(data[:cut])
++            snap = json.loads(json.dumps(stream.snapshot()))
++            resumed = StemStream.from_snapshot(snap)
++            events += resumed.feed(data[cut:], final=True)
++            self.assertEqual(events, expected)
++
++    def test_limit_and_discard(self):
++        stream = self.make(max_line_bytes=32)
++        stream.feed(b"\x00" * 33)
++        self.assertIsNone(stream.snapshot()["pending_hex"])
++        events = stream.feed(b"\x00\n")
++        self.assertEqual((events[0]["code"], events[0]["start"], events[0]["end"]),
++                         ("limit", 0, 35))
++        stream.feed(b"a" * 32 + b"\r")
++        self.assertEqual(stream.snapshot()["pending_size"], 33)
++        self.assertIsNotNone(stream.snapshot()["pending_hex"])
++        self.assertEqual(stream.feed(b"", final=True)[0]["code"], "limit")
++
++    def test_invalid_arguments(self):
++        stream = self.make()
++        before = stream.snapshot()
++        for bad in ("x", bytearray(b"x"), memoryview(b"x")):
++            with self.assertRaises(StemError) as ctx:
++                stream.feed(bad)
++            self.assertEqual(ctx.exception.code, "input")
++        with self.assertRaises(StemError):
++            stream.feed(b"x", final=1)
++        self.assertEqual(stream.snapshot(), before)
++        with self.assertRaises(StemError) as ctx:
++            StemStream(stream.ledger, max_line_bytes=True)
++        self.assertEqual(ctx.exception.code, "config")
++
++    def test_checkpoint_validation(self):
++        snap = self.make().snapshot()
++        for key, value in (("line", 2), ("pending_hex", None), ("closed", 1),
++                           ("pending_hex", "0A")):
++            bad = json.loads(json.dumps(snap))
++            bad[key] = value
++            with self.assertRaises(StemError) as ctx:
++                StemStream.from_snapshot(bad)
++            self.assertEqual(ctx.exception.code, "checkpoint")
++
++
++if __name__ == "__main__":
++    unittest.main()

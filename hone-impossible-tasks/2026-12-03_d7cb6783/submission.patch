@@ -1,0 +1,787 @@
+diff --git a/pex/resolve/lockfile/mirror_plan.py b/pex/resolve/lockfile/mirror_plan.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..55d7601693804e0c2351446a9dd53b7a8316576b
+--- /dev/null
++++ b/pex/resolve/lockfile/mirror_plan.py
+@@ -0,0 +1,265 @@
++# Copyright 2024 Pex project contributors.
++# Licensed under the Apache License, Version 2.0 (see LICENSE).
++
++from __future__ import absolute_import
++
++import hashlib
++import json
++
++from pex.artifact_url import ArtifactURL
++from pex.resolve.locked_resolve import FileArtifact
++from pex.resolve.lockfile.mirror_policy import MirrorError, MirrorPolicy
++from pex.sorted_tuple import SortedTuple
++from pex.typing import TYPE_CHECKING
++
++if TYPE_CHECKING:
++    from typing import Any, Dict, List, Optional, Tuple
++
++    import attr  # vendor:skip
++else:
++    from pex.third_party import attr
++
++
++def _is_int(value):
++    # type: (Any) -> bool
++    return isinstance(value, int) and not isinstance(value, bool)
++
++
++def _ordered(items):
++    items = tuple(items)
++    try:
++        return tuple.__new__(SortedTuple, items)
++    except TypeError:
++        return SortedTuple(items)
++
++
++@attr.s(frozen=True)
++class MirrorEvent(object):
++    index = attr.ib()  # type: int
++    project_name = attr.ib()  # type: str
++    url = attr.ib()  # type: str
++    result_url = attr.ib()  # type: str
++    rule_ids = attr.ib()  # type: Tuple[str, ...]
++
++    @property
++    def changed(self):
++        # type: () -> bool
++        return self.result_url != self.url
++
++    def as_json_data(self):
++        return {
++            "index": self.index,
++            "project_name": self.project_name,
++            "url": self.url,
++            "result_url": self.result_url,
++            "rule_ids": list(self.rule_ids),
++            "changed": self.changed,
++        }
++
++
++@attr.s(frozen=True)
++class _WorkItem(object):
++    resolve_index = attr.ib()  # type: int
++    requirement_index = attr.ib()  # type: int
++    position = attr.ib()  # type: Optional[int]
++    artifact = attr.ib()  # type: FileArtifact
++    project_name = attr.ib()  # type: str
++    url = attr.ib()  # type: str
++    result_url = attr.ib()  # type: str
++    rule_ids = attr.ib()  # type: Tuple[str, ...]
++
++
++class MirrorPlan(object):
++    @classmethod
++    def create(
++        cls,
++        lockfile,  # type: Any
++        policy,  # type: Any
++        mode="replace",  # type: Any
++    ):
++        # type: (...) -> MirrorPlan
++        from pex.resolve.lockfile.model import Lockfile
++
++        if not isinstance(lockfile, Lockfile):
++            raise MirrorError("invalid-argument", "lockfile must be a Lockfile")
++        if not isinstance(policy, MirrorPolicy):
++            raise MirrorError("invalid-argument", "policy must be a MirrorPolicy")
++        if not isinstance(mode, str) or mode not in ("replace", "add"):
++            raise MirrorError(
++                "invalid-argument", "mode must be 'replace' or 'add', got {m!r}".format(m=mode)
++            )
++
++        items = []  # type: List[_WorkItem]
++        for resolve_index, locked_resolve in enumerate(lockfile.locked_resolves):
++            for requirement_index, req in enumerate(locked_resolve.locked_requirements):
++                project_name = req.pin.project_name.normalized
++                landed = {}  # type: Dict[str, Tuple[str, str]]
++                artifacts = [(None, req.artifact)] + list(
++                    enumerate(req.additional_artifacts)
++                )  # type: List[Tuple[Optional[int], Any]]
++                for position, artifact in artifacts:
++                    if not isinstance(artifact, FileArtifact):
++                        continue
++                    url = artifact.url.download_url
++                    if not (url.startswith("http://") or url.startswith("https://")):
++                        continue
++                    result = policy.rewrite(url, project_name)
++                    fingerprint = (artifact.fingerprint.algorithm, artifact.fingerprint.hash)
++                    existing = landed.get(result.url)
++                    if existing is not None and existing != fingerprint:
++                        raise MirrorError(
++                            "fingerprint-conflict",
++                            "artifacts of {project} with different fingerprints would both land "
++                            "on {url}".format(project=project_name, url=result.url),
++                        )
++                    landed.setdefault(result.url, fingerprint)
++                    items.append(
++                        _WorkItem(
++                            resolve_index=resolve_index,
++                            requirement_index=requirement_index,
++                            position=position,
++                            artifact=artifact,
++                            project_name=project_name,
++                            url=url,
++                            result_url=result.url,
++                            rule_ids=result.rule_ids,
++                        )
++                    )
++
++        digest_data = {
++            "policy": policy.as_json_data(),
++            "mode": mode,
++            "items": [
++                {
++                    "index": index,
++                    "project_name": item.project_name,
++                    "url": item.url,
++                    "result_url": item.result_url,
++                    "rule_ids": list(item.rule_ids),
++                    "fingerprint": {
++                        "algorithm": item.artifact.fingerprint.algorithm,
++                        "hash": item.artifact.fingerprint.hash,
++                    },
++                }
++                for index, item in enumerate(items)
++            ],
++        }
++        digest = hashlib.sha256(
++            json.dumps(digest_data, sort_keys=True, separators=(",", ":")).encode("utf-8")
++        ).hexdigest()
++        return cls(lockfile, mode, tuple(items), digest)
++
++    def __init__(
++        self,
++        lockfile,  # type: Any
++        mode,  # type: str
++        items,  # type: Tuple[_WorkItem, ...]
++        digest,  # type: str
++    ):
++        # type: (...) -> None
++        self._lockfile = lockfile
++        self._mode = mode
++        self._items = items
++        self._digest = digest
++
++    @property
++    def total(self):
++        # type: () -> int
++        return len(self._items)
++
++    @property
++    def digest(self):
++        # type: () -> str
++        return self._digest
++
++    @property
++    def mode(self):
++        # type: () -> str
++        return self._mode
++
++    def event(self, index):
++        # type: (Any) -> MirrorEvent
++        if not _is_int(index) or not (0 <= index < len(self._items)):
++            raise MirrorError(
++                "invalid-argument",
++                "index must be an integer in 0..{n}, got {i!r}".format(
++                    n=len(self._items) - 1, i=index
++                ),
++            )
++        item = self._items[index]
++        return MirrorEvent(
++            index=index,
++            project_name=item.project_name,
++            url=item.url,
++            result_url=item.result_url,
++            rule_ids=tuple(item.rule_ids),
++        )
++
++    def _check_cursor(self, cursor):
++        # type: (Any) -> None
++        if not _is_int(cursor) or not (0 <= cursor <= len(self._items)):
++            raise MirrorError(
++                "invalid-argument",
++                "cursor must be an integer in 0..{n}, got {c!r}".format(
++                    n=len(self._items), c=cursor
++                ),
++            )
++
++    def snapshot(self, cursor):
++        # type: (Any) -> Dict[str, Any]
++        self._check_cursor(cursor)
++        return {
++            "version": 1,
++            "mode": self._mode,
++            "digest": self._digest,
++            "total": len(self._items),
++            "cursor": cursor,
++            "done": cursor,
++            "remaining": len(self._items) - cursor,
++            "events": [self.event(index).as_json_data() for index in range(cursor)],
++        }
++
++    def _apply(self, cursor):
++        # type: (int) -> Any
++        self._check_cursor(cursor)
++        by_requirement = {}  # type: Dict[Tuple[int, int], List[_WorkItem]]
++        for item in self._items[:cursor]:
++            by_requirement.setdefault(
++                (item.resolve_index, item.requirement_index), []
++            ).append(item)
++
++        resolves = []
++        for resolve_index, locked_resolve in enumerate(self._lockfile.locked_resolves):
++            requirements = []
++            for requirement_index, req in enumerate(locked_resolve.locked_requirements):
++                applied = by_requirement.get((resolve_index, requirement_index))
++                if not applied:
++                    requirements.append(req)
++                    continue
++                primary = req.artifact
++                additional = list(req.additional_artifacts)
++                extra = []
++                for item in applied:
++                    if self._mode == "replace":
++                        if item.result_url == item.url:
++                            continue
++                        new_artifact = attr.evolve(
++                            item.artifact, url=ArtifactURL.parse(item.result_url)
++                        )
++                        if item.position is None:
++                            primary = new_artifact
++                        else:
++                            additional[item.position] = new_artifact
++                    else:
++                        extra.append(
++                            attr.evolve(item.artifact, url=ArtifactURL.parse(item.result_url))
++                        )
++                requirements.append(
++                    attr.evolve(
++                        req, artifact=primary, additional_artifacts=_ordered(additional + extra)
++                    )
++                )
++            resolves.append(
++                attr.evolve(locked_resolve, locked_requirements=_ordered(requirements))
++            )
++        return attr.evolve(self._lockfile, locked_resolves=_ordered(resolves))
+diff --git a/pex/resolve/lockfile/mirror_policy.py b/pex/resolve/lockfile/mirror_policy.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..2456930363708dec2f3b5946aa3102410e499a38
+--- /dev/null
++++ b/pex/resolve/lockfile/mirror_policy.py
+@@ -0,0 +1,323 @@
++# Copyright 2024 Pex project contributors.
++# Licensed under the Apache License, Version 2.0 (see LICENSE).
++
++from __future__ import absolute_import
++
++import json
++import re
++
++from pex.artifact_url import ArtifactURL
++from pex.compatibility import urlparse
++from pex.pep_503 import ProjectName
++from pex.typing import TYPE_CHECKING
++
++if TYPE_CHECKING:
++    from typing import Any, List, Optional, Tuple
++
++    import attr  # vendor:skip
++else:
++    from pex.third_party import attr
++
++
++class MirrorError(ValueError):
++    def __init__(
++        self,
++        code,  # type: str
++        detail,  # type: str
++    ):
++        # type: (...) -> None
++        super(MirrorError, self).__init__("{code}: {detail}".format(code=code, detail=detail))
++        self.code = code
++        self.detail = detail
++
++
++def _invalid_policy(detail):
++    # type: (str) -> MirrorError
++    return MirrorError("invalid-policy", detail)
++
++
++def _invalid_argument(detail):
++    # type: (str) -> MirrorError
++    return MirrorError("invalid-argument", detail)
++
++
++def _is_int(value):
++    # type: (Any) -> bool
++    return isinstance(value, int) and not isinstance(value, bool)
++
++
++_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
++
++
++def _url_problem(url):
++    # type: (Any) -> Tuple[Optional[str], Any]
++    if not isinstance(url, str):
++        return "URL must be a string", None
++    try:
++        url.encode("ascii")
++    except UnicodeError:
++        return "URL must be ASCII: {url!r}".format(url=url), None
++    for ch in url:
++        if ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F:
++            return (
++                "URL must not contain whitespace or control characters: {url!r}".format(url=url),
++                None,
++            )
++    if not (url.startswith("http://") or url.startswith("https://")):
++        return "URL must begin with http:// or https://: {url!r}".format(url=url), None
++    try:
++        parts = urlparse.urlsplit(url)
++        hostname = parts.hostname
++        parts.port
++    except ValueError as e:
++        return "malformed URL {url!r}: {err}".format(url=url, err=e), None
++    if not hostname:
++        return "URL must have a hostname: {url!r}".format(url=url), None
++    hostinfo = parts.netloc.rpartition("@")[2]
++    if hostinfo.startswith("["):
++        rest = hostinfo.partition("]")[2]
++    else:
++        rest = hostinfo
++    has_port = ":" in rest
++    port_text = rest.partition(":")[2]
++    if has_port:
++        if not port_text.isdigit() or not (1 <= int(port_text) <= 65535):
++            return "URL has an invalid port: {url!r}".format(url=url), None
++    return None, parts
++
++
++def _prefix_problem(prefix):
++    # type: (Any) -> Optional[str]
++    problem, parts = _url_problem(prefix)
++    if problem:
++        return problem
++    if parts.username is not None or parts.password is not None or "@" in parts.netloc:
++        return "prefix must not contain credentials: {p!r}".format(p=prefix)
++    if "?" in prefix or "#" in prefix:
++        return "prefix must not contain '?' or '#': {p!r}".format(p=prefix)
++    if not parts.path.startswith("/") or not parts.path.endswith("/"):
++        return "prefix path must begin and end with '/': {p!r}".format(p=prefix)
++    return None
++
++
++def _normalize_project(name):
++    # type: (Any) -> Optional[str]
++    if not isinstance(name, str):
++        return None
++    try:
++        return ProjectName(name, validated=True).normalized
++    except Exception:
++        return None
++
++
++@attr.s(frozen=True)
++class MirrorRule(object):
++    id = attr.ib()  # type: str
++    from_ = attr.ib()  # type: str
++    to = attr.ib()  # type: Optional[str]
++    projects = attr.ib()  # type: Optional[Tuple[str, ...]]
++
++    def as_json_data(self):
++        return {
++            "id": self.id,
++            "from": self.from_,
++            "to": self.to,
++            "projects": None if self.projects is None else list(self.projects),
++        }
++
++
++@attr.s(frozen=True)
++class RewriteResult(object):
++    url = attr.ib()  # type: str
++    rule_ids = attr.ib()  # type: Tuple[str, ...]
++
++
++def _reject_duplicates(pairs):
++    result = {}
++    for key, value in pairs:
++        if key in result:
++            raise _invalid_policy("duplicate member {key!r}".format(key=key))
++        result[key] = value
++    return result
++
++
++def _reject_constant(name):
++    raise _invalid_policy("invalid JSON constant {name}".format(name=name))
++
++
++_POLICY_KEYS = frozenset(("version", "rules", "max_hops", "require_match"))
++_RULE_KEYS = frozenset(("id", "from", "to", "projects"))
++
++
++@attr.s(frozen=True)
++class MirrorPolicy(object):
++    version = attr.ib()  # type: int
++    max_hops = attr.ib()  # type: int
++    require_match = attr.ib()  # type: bool
++    rules = attr.ib()  # type: Tuple[MirrorRule, ...]
++
++    @classmethod
++    def from_json(cls, text):
++        # type: (Any) -> MirrorPolicy
++        if not isinstance(text, str):
++            raise _invalid_policy("policy document must be a JSON string")
++        try:
++            data = json.loads(
++                text, object_pairs_hook=_reject_duplicates, parse_constant=_reject_constant
++            )
++        except MirrorError:
++            raise
++        except (ValueError, RecursionError) as e:
++            raise _invalid_policy("invalid JSON: {err}".format(err=e))
++        return cls.from_json_data(data)
++
++    @classmethod
++    def from_json_data(cls, data):
++        # type: (Any) -> MirrorPolicy
++        if not isinstance(data, dict):
++            raise _invalid_policy("policy must be a JSON object")
++        keys = set(data)
++        unknown = keys - _POLICY_KEYS
++        if unknown:
++            raise _invalid_policy("unknown members: {m}".format(m=sorted(map(str, unknown))))
++        for required in ("version", "rules"):
++            if required not in data:
++                raise _invalid_policy("missing member {m!r}".format(m=required))
++        version = data["version"]
++        if not _is_int(version) or version != 1:
++            raise _invalid_policy("version must be the integer 1")
++        max_hops = 8
++        if "max_hops" in data:
++            max_hops = data["max_hops"]
++            if not _is_int(max_hops) or not (0 <= max_hops <= 64):
++                raise _invalid_policy("max_hops must be an integer in 0..64")
++        require_match = False
++        if "require_match" in data:
++            require_match = data["require_match"]
++            if not isinstance(require_match, bool):
++                raise _invalid_policy("require_match must be a boolean")
++        raw_rules = data["rules"]
++        if not isinstance(raw_rules, list):
++            raise _invalid_policy("rules must be an array")
++        if len(raw_rules) > 256:
++            raise _invalid_policy("at most 256 rules are allowed")
++        rules = []  # type: List[MirrorRule]
++        seen_ids = set()
++        for index, raw in enumerate(raw_rules):
++            if not isinstance(raw, dict):
++                raise _invalid_policy("rule {i} must be an object".format(i=index))
++            rule_keys = set(raw)
++            unknown = rule_keys - _RULE_KEYS
++            if unknown:
++                raise _invalid_policy(
++                    "rule {i} has unknown members: {m}".format(
++                        i=index, m=sorted(map(str, unknown))
++                    )
++                )
++            for required in ("id", "from", "to"):
++                if required not in raw:
++                    raise _invalid_policy(
++                        "rule {i} is missing member {m!r}".format(i=index, m=required)
++                    )
++            rule_id = raw["id"]
++            if not isinstance(rule_id, str) or not _ID_RE.fullmatch(rule_id):
++                raise _invalid_policy("rule {i} has an invalid id".format(i=index))
++            if rule_id in seen_ids:
++                raise _invalid_policy("duplicate rule id {id!r}".format(id=rule_id))
++            seen_ids.add(rule_id)
++            from_ = raw["from"]
++            problem = _prefix_problem(from_)
++            if problem:
++                raise _invalid_policy("rule {id} from: {p}".format(id=rule_id, p=problem))
++            to = raw["to"]
++            if to is not None:
++                problem = _prefix_problem(to)
++                if problem:
++                    raise _invalid_policy("rule {id} to: {p}".format(id=rule_id, p=problem))
++            projects = None  # type: Optional[Tuple[str, ...]]
++            raw_projects = raw.get("projects")
++            if raw_projects is not None:
++                if not isinstance(raw_projects, list) or not raw_projects:
++                    raise _invalid_policy(
++                        "rule {id} projects must be null or a nonempty array".format(id=rule_id)
++                    )
++                normalized = set()
++                for name in raw_projects:
++                    norm = _normalize_project(name)
++                    if norm is None:
++                        raise _invalid_policy(
++                            "rule {id} has an invalid project name {n!r}".format(
++                                id=rule_id, n=name
++                            )
++                        )
++                    normalized.add(norm)
++                projects = tuple(sorted(normalized))
++            rules.append(MirrorRule(id=rule_id, from_=from_, to=to, projects=projects))
++        return cls(
++            version=1, max_hops=max_hops, require_match=require_match, rules=tuple(rules)
++        )
++
++    def as_json_data(self):
++        return {
++            "version": self.version,
++            "max_hops": self.max_hops,
++            "require_match": self.require_match,
++            "rules": [rule.as_json_data() for rule in self.rules],
++        }
++
++    def rewrite(
++        self,
++        url,  # type: Any
++        project,  # type: Any
++    ):
++        # type: (...) -> RewriteResult
++        project_name = _normalize_project(project)
++        if project_name is None:
++            raise _invalid_argument("invalid project name {p!r}".format(p=project))
++        problem, _ = _url_problem(url)
++        if problem:
++            raise _invalid_argument(problem)
++        try:
++            start = ArtifactURL.parse(url).download_url
++        except ValueError as e:
++            raise _invalid_argument("malformed URL {url!r}: {err}".format(url=url, err=e))
++
++        current = start
++        visited = [start]
++        rule_ids = []  # type: List[str]
++        hops = 0
++        matched = False
++        while True:
++            candidates = [
++                (rule.projects is not None, len(rule.from_), index)
++                for index, rule in enumerate(self.rules)
++                if current.startswith(rule.from_)
++                and (rule.projects is None or project_name in rule.projects)
++            ]
++            if not candidates:
++                if self.require_match and not matched:
++                    raise MirrorError(
++                        "unmatched",
++                        "no rule for {project} at {url}".format(project=project_name, url=start),
++                    )
++                break
++            matched = True
++            rule = self.rules[max(candidates)[2]]
++            if rule.to is None:
++                rule_ids.append(rule.id)
++                break
++            proposed = rule.to + current[len(rule.from_) :]
++            if proposed in visited:
++                raise MirrorError("cycle", "rewrite would revisit {url}".format(url=proposed))
++            if hops >= self.max_hops:
++                raise MirrorError(
++                    "hop-limit",
++                    "maximum of {n} rewrites exceeded at {url}".format(
++                        n=self.max_hops, url=current
++                    ),
++                )
++            visited.append(proposed)
++            current = proposed
++            hops += 1
++            rule_ids.append(rule.id)
++        return RewriteResult(url=current, rule_ids=tuple(rule_ids))
+diff --git a/pex/resolve/lockfile/mirror_session.py b/pex/resolve/lockfile/mirror_session.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..54bf882c7775ca02f5697ab21d04a932c4e3d030
+--- /dev/null
++++ b/pex/resolve/lockfile/mirror_session.py
+@@ -0,0 +1,146 @@
++# Copyright 2024 Pex project contributors.
++# Licensed under the Apache License, Version 2.0 (see LICENSE).
++
++from __future__ import absolute_import
++
++try:
++    from collections.abc import Mapping
++except ImportError:  # pragma: no cover
++    from collections import Mapping  # type: ignore[attr-defined,no-redef]
++
++from pex.resolve.lockfile.mirror_plan import MirrorEvent, MirrorPlan
++from pex.resolve.lockfile.mirror_policy import MirrorError
++from pex.typing import TYPE_CHECKING
++
++if TYPE_CHECKING:
++    from typing import Any, Dict
++
++__all__ = ("MirrorError", "MirrorEvent", "MirrorPlan", "MirrorSession")
++
++_CHECKPOINT_KIND = "pex-lockfile-mirror-checkpoint"
++_CHECKPOINT_KEYS = frozenset(("version", "kind", "digest", "total", "cursor"))
++
++
++def _is_int(value):
++    # type: (Any) -> bool
++    return isinstance(value, int) and not isinstance(value, bool)
++
++
++def _invalid_checkpoint(detail):
++    # type: (str) -> MirrorError
++    return MirrorError("invalid-checkpoint", detail)
++
++
++class MirrorSession(object):
++    @classmethod
++    def create(
++        cls,
++        plan,  # type: Any
++        checkpoint=None,  # type: Any
++        on_event=None,  # type: Any
++    ):
++        # type: (...) -> MirrorSession
++        if not isinstance(plan, MirrorPlan):
++            raise MirrorError("invalid-argument", "plan must be a MirrorPlan")
++        if on_event is not None and not callable(on_event):
++            raise MirrorError("invalid-argument", "on_event must be None or a callable")
++        cursor = 0
++        if checkpoint is not None:
++            if not isinstance(checkpoint, Mapping):
++                raise _invalid_checkpoint("checkpoint must be a JSON object")
++            if set(checkpoint) != _CHECKPOINT_KEYS:
++                raise _invalid_checkpoint(
++                    "checkpoint must have exactly the members {keys}".format(
++                        keys=", ".join(sorted(_CHECKPOINT_KEYS))
++                    )
++                )
++            version = checkpoint["version"]
++            if not _is_int(version) or version != 1:
++                raise _invalid_checkpoint("checkpoint version must be the integer 1")
++            kind = checkpoint["kind"]
++            if not isinstance(kind, str) or kind != _CHECKPOINT_KIND:
++                raise _invalid_checkpoint("checkpoint kind must be {k!r}".format(k=_CHECKPOINT_KIND))
++            digest = checkpoint["digest"]
++            total = checkpoint["total"]
++            if not _is_int(total) or total != plan.total:
++                raise _invalid_checkpoint(
++                    "checkpoint total must be the integer {n}".format(n=plan.total)
++                )
++            cursor = checkpoint["cursor"]
++            if not _is_int(cursor) or not (0 <= cursor <= total):
++                raise _invalid_checkpoint(
++                    "checkpoint cursor must be an integer in 0..{n}".format(n=total)
++                )
++            if digest != plan.digest:
++                raise MirrorError("checkpoint-mismatch", "checkpoint belongs to a different plan")
++        return cls(plan, int(cursor), on_event)
++
++    def __init__(
++        self,
++        plan,  # type: MirrorPlan
++        cursor,  # type: int
++        on_event,  # type: Any
++    ):
++        # type: (...) -> None
++        self._plan = plan
++        self._cursor = cursor
++        self._on_event = on_event
++
++    @property
++    def cursor(self):
++        # type: () -> int
++        return self._cursor
++
++    @property
++    def total(self):
++        # type: () -> int
++        return self._plan.total
++
++    @property
++    def done(self):
++        # type: () -> bool
++        return self._cursor == self._plan.total
++
++    def step(self, count=1):
++        # type: (Any) -> MirrorSession
++        if not _is_int(count) or count < 0:
++            raise MirrorError(
++                "invalid-argument", "count must be a non-negative integer, got {c!r}".format(c=count)
++            )
++        for _ in range(count):
++            if self._cursor >= self._plan.total:
++                break
++            index = self._cursor
++            self._cursor = index + 1
++            if self._on_event is not None:
++                event = self._plan.event(index)
++                try:
++                    self._on_event(event)
++                except BaseException:
++                    pass
++        return self
++
++    def snapshot(self):
++        # type: () -> Dict[str, Any]
++        return self._plan.snapshot(self._cursor)
++
++    def checkpoint(self):
++        # type: () -> Dict[str, Any]
++        return {
++            "version": 1,
++            "kind": _CHECKPOINT_KIND,
++            "digest": self._plan.digest,
++            "total": self._plan.total,
++            "cursor": self._cursor,
++        }
++
++    def apply(self):
++        # type: () -> Any
++        if self._cursor < self._plan.total:
++            raise MirrorError(
++                "incomplete",
++                "session has completed {c} of {n} work items".format(
++                    c=self._cursor, n=self._plan.total
++                ),
++            )
++        return self._plan._apply(self._cursor)
+diff --git a/pex/resolve/lockfile/model.py b/pex/resolve/lockfile/model.py
+index 874d75317a2930c3e4df8427779eabff97fb33ef..b8898a386a550f3d40162f8a24fde4ddd64f53a1 100644
+--- a/pex/resolve/lockfile/model.py
++++ b/pex/resolve/lockfile/model.py
+@@ -19,7 +19,7 @@ from pex.sorted_tuple import SortedTuple
+ from pex.typing import TYPE_CHECKING
+ 
+ if TYPE_CHECKING:
+-    from typing import Dict, Iterable, Mapping, Optional, Union
++    from typing import Any, Dict, Iterable, Mapping, Optional, Union
+ 
+     import attr  # vendor:skip
+ 
+@@ -149,6 +149,21 @@ class Lockfile(object):
+     local_project_requirement_mapping = attr.ib(eq=False)  # type: Mapping[str, Requirement]
+     source = attr.ib(default=None, eq=False)  # type: Optional[str]
+ 
++    def mirror(
++        self,
++        policy,  # type: Any
++        mode="replace",  # type: Any
++        checkpoint=None,  # type: Any
++        on_event=None,  # type: Any
++    ):
++        # type: (...) -> Any
++        from pex.resolve.lockfile.mirror_plan import MirrorPlan
++        from pex.resolve.lockfile.mirror_session import MirrorSession
++
++        return MirrorSession.create(
++            MirrorPlan.create(self, policy, mode=mode), checkpoint=checkpoint, on_event=on_event
++        )
++
+     def build_configuration(self):
+         # type: () -> BuildConfiguration
+         return BuildConfiguration.create(

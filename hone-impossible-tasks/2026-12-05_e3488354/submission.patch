@@ -1,0 +1,570 @@
+diff --git a/phases/07-transformers-deep-dive/12-kv-cache-flash-attention/code/main.py b/phases/07-transformers-deep-dive/12-kv-cache-flash-attention/code/main.py
+index c06ee74f7b2914833f87d9d05ab72878252c6eb0..4a73b6eef4200b94911d9ca01dcc2c01141276b5 100644
+--- a/phases/07-transformers-deep-dive/12-kv-cache-flash-attention/code/main.py
++++ b/phases/07-transformers-deep-dive/12-kv-cache-flash-attention/code/main.py
+@@ -4,10 +4,22 @@ Shows:
+ - naive O(N^2) incremental decoder vs KV-cached O(N) decoder
+ - running-max softmax that yields bit-identical output tile-by-tile
+ - KV cache size math for realistic 2026 models
++
++Also provides WindowDecoder: resumable decoding over a bounded WindowKVCache
++(see docs/windowed-kv.md).
+ """
+ 
++import importlib.util
+ import math
++import os
+ import random
++import sys
++
++_HERE = os.path.dirname(os.path.abspath(__file__))
++if _HERE not in sys.path:
++    sys.path.insert(0, _HERE)
++
++from window_state import MAX_POSITION, CacheLimitError, WindowKVCache, _check_vector  # noqa: E402
+ 
+ 
+ def dot(a, b):
+@@ -102,6 +114,131 @@ def kv_cache_bytes(N, n_layers, n_heads_kv, d_head, dtype=2):
+     return 2 * N * n_layers * n_heads_kv * d_head * dtype
+ 
+ 
++_ROPE_MODULE = "_lesson_04_positional_rope_bridge"
++
++
++def _load_apply_rope():
++    """Lazily load lesson 04's apply_rope under an isolated module name."""
++    mod = sys.modules.get(_ROPE_MODULE)
++    if mod is None:
++        path = os.path.normpath(os.path.join(
++            _HERE, os.pardir, os.pardir, "04-positional-encoding", "code", "main.py"))
++        spec = importlib.util.spec_from_file_location(_ROPE_MODULE, path)
++        mod = importlib.util.module_from_spec(spec)
++        sys.modules[_ROPE_MODULE] = mod
++        try:
++            spec.loader.exec_module(mod)
++        except BaseException:
++            sys.modules.pop(_ROPE_MODULE, None)
++            raise
++    return mod.apply_rope
++
++
++class WindowDecoder:
++    """Resumable single-head decoder over a shared WindowKVCache."""
++
++    def __init__(self, cache, *, tile=4, rope_base=None):
++        if not isinstance(cache, WindowKVCache):
++            raise ValueError("cache must be a WindowKVCache")
++        if tile is not None and (type(tile) is not int or tile < 1):
++            raise ValueError("tile must be None or an int >= 1")
++        if rope_base is not None:
++            if type(rope_base) is not int and type(rope_base) is not float:
++                raise ValueError("rope_base must be None or an int/float")
++            try:
++                base = float(rope_base)
++            except (OverflowError, ValueError):
++                raise ValueError("rope_base must be a finite number") from None
++            if not math.isfinite(base) or not (1.0 < base <= 1e100):
++                raise ValueError("rope_base must satisfy 1 < rope_base <= 1e100")
++            rope_base = base
++        self._cache = cache
++        self._tile = tile
++        self._rope_base = rope_base
++        self._memo = None
++
++    @property
++    def cache(self):
++        return self._cache
++
++    @property
++    def tile(self):
++        return self._tile
++
++    @property
++    def rope_base(self):
++        return self._rope_base
++
++    def _rotated_keys(self, rows):
++        cache = self._cache
++        memo_key = (id(cache), cache.revision, self._rope_base)
++        if self._memo is not None and self._memo[0] == memo_key:
++            return self._memo[1]
++        apply_rope = _load_apply_rope()
++        keys = [list(apply_rope(list(k), p, self._rope_base)) for p, k, _ in rows]
++        self._memo = (memo_key, keys)
++        return keys
++
++    def _attend_validated(self, q):
++        cache = self._cache
++        rows = cache.rows()
++        if not rows:
++            return [0.0] * cache.value_dim
++        values = [list(v) for _, _, v in rows]
++        if self._rope_base is None:
++            keys = [list(k) for _, k, _ in rows]
++            query = list(q)
++        else:
++            keys = self._rotated_keys(rows)
++            query = list(_load_apply_rope()(list(q), cache.next_position - 1, self._rope_base))
++        if self._tile is None:
++            out = attention_full(query, keys, values)
++        else:
++            out = tiled_softmax_dot(query, keys, values, tile=self._tile)
++        return [float(x) for x in out]
++
++    def attend(self, query):
++        q = _check_vector(query, self._cache.key_dim, "query")
++        return self._attend_validated(q)
++
++    def _step_validated(self, q, k, v):
++        self._cache.append(k, v)
++        return self._attend_validated(q)
++
++    def step(self, query, key, value):
++        cache = self._cache
++        q = _check_vector(query, cache.key_dim, "query")
++        k = _check_vector(key, cache.key_dim, "key")
++        v = _check_vector(value, cache.value_dim, "value")
++        return self._step_validated(q, k, v)
++
++    def decode(self, queries, keys, values):
++        for name, coll in (("queries", queries), ("keys", keys), ("values", values)):
++            if not isinstance(coll, (list, tuple)):
++                raise ValueError(f"{name} must be a list or a tuple")
++        if not (len(queries) == len(keys) == len(values)):
++            raise ValueError("queries, keys and values must have equal lengths")
++        cache = self._cache
++        batch = []
++        for q, k, v in zip(queries, keys, values):
++            batch.append((_check_vector(q, cache.key_dim, "query"),
++                          _check_vector(k, cache.key_dim, "key"),
++                          _check_vector(v, cache.value_dim, "value")))
++        n = len(batch)
++        if n == 0:
++            return [], 0
++        if cache.next_position + n - 1 > MAX_POSITION:
++            raise CacheLimitError("absolute-position space exhausted")
++        if cache.in_transaction and cache.pending_count + n > cache.draft_limit:
++            raise CacheLimitError("draft budget exhausted")
++        outputs = []
++        ops = 0
++        for q, k, v in batch:
++            outputs.append(self._step_validated(q, k, v))
++            ops += len(cache)
++        return outputs, ops
++
++
+ def main():
+     rng = random.Random(42)
+     d_head = 8
+diff --git a/phases/07-transformers-deep-dive/12-kv-cache-flash-attention/code/window_codec.py b/phases/07-transformers-deep-dive/12-kv-cache-flash-attention/code/window_codec.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ffdd7bb5fa80e96e80f095b2c88eff81b98fd27a
+--- /dev/null
++++ b/phases/07-transformers-deep-dive/12-kv-cache-flash-attention/code/window_codec.py
+@@ -0,0 +1,170 @@
++"""Strict, canonical JSON checkpoints for WindowKVCache. See docs/windowed-kv.md."""
++
++import json
++
++from window_state import (
++    MAX_POSITION,
++    CacheStateError,
++    WindowKVCache,
++    _check_component,
++    _retained,
++    _retained_count,
++)
++
++_FORMAT = "window-kv"
++_VERSION = 1
++_TOP_KEYS = frozenset({"format", "version", "key_dim", "value_dim", "window", "sinks",
++                       "start_position", "next_position", "rows"})
++_ROW_KEYS = frozenset({"position", "key", "value"})
++
++
++class CacheFormatError(ValueError):
++    """A checkpoint could not be parsed or validated; see ``code``."""
++
++    def __init__(self, message, code="json"):
++        super().__init__(message)
++        self.code = code
++
++
++def _reject_constant(name):
++    raise CacheFormatError(f"non-finite constant {name} is not allowed", "json")
++
++
++def _no_duplicates(pairs):
++    obj = {}
++    for k, v in pairs:
++        if k in obj:
++            raise CacheFormatError(f"duplicate member {k!r}", "json")
++        obj[k] = v
++    return obj
++
++
++def _schema(msg):
++    return CacheFormatError(msg, "schema")
++
++
++def _int_in(value, lo, hi):
++    return type(value) is int and lo <= value <= hi
++
++
++def _vector(vec, dim, what):
++    if type(vec) is not list or len(vec) != dim:
++        raise _schema(f"{what} must be an array of exactly {dim} numbers")
++    try:
++        return tuple(_check_component(c) for c in vec)
++    except ValueError:
++        raise _schema(f"{what} components must be finite numbers within +/-1e100") from None
++
++
++def _parse(text):
++    if type(text) is not str:
++        raise CacheFormatError("checkpoint text must be a str", "json")
++    try:
++        data = json.loads(text, object_pairs_hook=_no_duplicates,
++                          parse_constant=_reject_constant)
++    except CacheFormatError:
++        raise
++    except (ValueError, RecursionError) as exc:
++        raise CacheFormatError(f"invalid JSON: {exc}", "json") from None
++
++    if type(data) is not dict:
++        raise _schema("checkpoint must be a JSON object")
++    if data.get("format") != _FORMAT or type(data.get("format")) is not str:
++        raise _schema("format must be 'window-kv'")
++    if type(data.get("version")) is not int:
++        raise _schema("version must be an integer")
++    if set(data) != _TOP_KEYS:
++        raise _schema("wrong set of top-level members")
++    key_dim = data["key_dim"]
++    value_dim = data["value_dim"]
++    window = data["window"]
++    sinks = data["sinks"]
++    start = data["start_position"]
++    nxt = data["next_position"]
++    rows = data["rows"]
++    if not _int_in(key_dim, 1, 4096):
++        raise _schema("key_dim out of range")
++    if not _int_in(value_dim, 1, 4096):
++        raise _schema("value_dim out of range")
++    if not _int_in(window, 1, MAX_POSITION):
++        raise _schema("window out of range")
++    if not _int_in(sinks, 0, MAX_POSITION):
++        raise _schema("sinks out of range")
++    if not _int_in(start, 0, MAX_POSITION):
++        raise _schema("start_position out of range")
++    if not _int_in(nxt, 0, MAX_POSITION + 1):
++        raise _schema("next_position out of range")
++    if type(rows) is not list:
++        raise _schema("rows must be an array")
++    if data["version"] != _VERSION:
++        raise CacheFormatError(f"unsupported version {data['version']}", "version")
++    if nxt < start:
++        raise CacheFormatError("next_position < start_position", "state")
++
++    parsed = []
++    for i, row in enumerate(rows):
++        if type(row) is not dict or set(row) != _ROW_KEYS:
++            raise _schema(f"rows[{i}] must hold exactly position, key and value")
++        pos = row["position"]
++        if not _int_in(pos, 0, MAX_POSITION):
++            raise _schema(f"rows[{i}].position out of range")
++        k = _vector(row["key"], key_dim, f"rows[{i}].key")
++        v = _vector(row["value"], value_dim, f"rows[{i}].value")
++        parsed.append((pos, k, v))
++
++    prev = None
++    for pos, _, _ in parsed:
++        if prev is not None and pos <= prev:
++            raise CacheFormatError("row positions must be strictly increasing", "state")
++        if not _retained(pos, start, nxt, window, sinks):
++            raise CacheFormatError(f"position {pos} is not retained", "state")
++        prev = pos
++    if len(parsed) != _retained_count(start, nxt, window, sinks):
++        raise CacheFormatError("rows do not cover the retained set", "state")
++    return key_dim, value_dim, window, sinks, start, nxt, parsed
++
++
++def dumps_cache(cache, *, include_pending=False):
++    """Serialize the committed (or visible) resident state as canonical JSON."""
++    if not isinstance(cache, WindowKVCache):
++        raise ValueError("cache must be a WindowKVCache")
++    if type(include_pending) is not bool:
++        raise ValueError("include_pending must be a bool")
++    snap = cache.fork(include_pending=include_pending)
++    doc = {
++        "format": _FORMAT,
++        "version": _VERSION,
++        "key_dim": snap.key_dim,
++        "value_dim": snap.value_dim,
++        "window": snap.window,
++        "sinks": snap.sinks,
++        "start_position": snap.start_position,
++        "next_position": snap.next_position,
++        "rows": [
++            {"position": p, "key": [float(x) for x in k], "value": [float(x) for x in v]}
++            for p, k, v in snap.rows()
++        ],
++    }
++    return json.dumps(doc, sort_keys=True, separators=(",", ":"),
++                      ensure_ascii=True, allow_nan=False)
++
++
++def loads_cache(text):
++    """Parse and validate a checkpoint into a detached, idle cache."""
++    key_dim, value_dim, window, sinks, start, nxt, rows = _parse(text)
++    cache = WindowKVCache(key_dim, value_dim, window=window, sinks=sinks,
++                          start_position=start)
++    cache._adopt(start, window, sinks, nxt, rows, False)
++    return cache
++
++
++def restore_cache(cache, text):
++    """Atomically adopt a checkpoint into an existing cache object."""
++    if not isinstance(cache, WindowKVCache):
++        raise ValueError("target must be a WindowKVCache")
++    key_dim, value_dim, window, sinks, start, nxt, rows = _parse(text)
++    if cache.in_transaction:
++        raise CacheStateError("cannot restore while a transaction is open")
++    if key_dim != cache.key_dim or value_dim != cache.value_dim:
++        raise ValueError("checkpoint dimensions do not match the target cache")
++    cache._adopt(start, window, sinks, nxt, rows, True)
+diff --git a/phases/07-transformers-deep-dive/12-kv-cache-flash-attention/code/window_state.py b/phases/07-transformers-deep-dive/12-kv-cache-flash-attention/code/window_state.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..2aa960a24f05517a423879a92bd7395e5298fa69
+--- /dev/null
++++ b/phases/07-transformers-deep-dive/12-kv-cache-flash-attention/code/window_state.py
+@@ -0,0 +1,229 @@
++"""Bounded, windowed KV cache with attention sinks and speculative transactions.
++
++Pure stdlib, binary64, single-threaded. See docs/windowed-kv.md.
++"""
++
++MAX_POSITION = 2**53 - 1
++_MAX_DIM = 4096
++_MAX_ABS = 1e100
++
++
++class CacheStateError(RuntimeError):
++    """The operation is illegal for the current transaction state."""
++
++
++class CacheLimitError(OverflowError):
++    """The absolute-position space or the draft budget is exhausted."""
++
++
++def _is_int(x):
++    return type(x) is int
++
++
++def _check_component(c):
++    t = type(c)
++    if t is not int and t is not float:
++        raise ValueError("vector components must be int or float")
++    if t is float and c != c:
++        raise ValueError("vector components must be finite")
++    if abs(c) > _MAX_ABS:
++        raise ValueError("vector components must be finite and within +/-1e100")
++    return float(c)
++
++
++def _check_vector(vec, dim, what="vector"):
++    if not isinstance(vec, (list, tuple)):
++        raise ValueError(f"{what} must be a list or a tuple")
++    if len(vec) != dim:
++        raise ValueError(f"{what} must have exactly {dim} components")
++    return tuple(_check_component(c) for c in vec)
++
++
++def _retained(p, o, n, w, s):
++    return o <= p < n and (p < o + s or p >= max(o, n - w))
++
++
++def _retained_count(o, n, w, s):
++    if n <= o:
++        return 0
++    sink_end = min(o + s, n)
++    tail_start = max(o, n - w)
++    overlap = max(0, sink_end - tail_start)
++    return (sink_end - o) + (n - tail_start) - overlap
++
++
++class WindowKVCache:
++    """KV cache keeping a sink band plus a sliding tail, by absolute position."""
++
++    def __init__(self, key_dim, value_dim, *, window, sinks=0, start_position=0):
++        if not _is_int(key_dim) or not 1 <= key_dim <= _MAX_DIM:
++            raise ValueError("key_dim must be an int in [1, 4096]")
++        if not _is_int(value_dim) or not 1 <= value_dim <= _MAX_DIM:
++            raise ValueError("value_dim must be an int in [1, 4096]")
++        if not _is_int(window) or window < 1:
++            raise ValueError("window must be an int >= 1")
++        if not _is_int(sinks) or sinks < 0:
++            raise ValueError("sinks must be an int >= 0")
++        if not _is_int(start_position) or not 0 <= start_position <= MAX_POSITION:
++            raise ValueError("start_position must be an int in [0, MAX_POSITION]")
++        self._key_dim = key_dim
++        self._value_dim = value_dim
++        self._window = window
++        self._sinks = sinks
++        self._start = start_position
++        self._next = start_position
++        self._rows = []
++        self._revision = 0
++        self._in_tx = False
++        self._journal = []
++        self._base_rows = None
++        self._base_next = None
++        self._draft_limit = None
++
++    # ----- read-only properties -------------------------------------------
++    @property
++    def key_dim(self):
++        return self._key_dim
++
++    @property
++    def value_dim(self):
++        return self._value_dim
++
++    @property
++    def window(self):
++        return self._window
++
++    @property
++    def sinks(self):
++        return self._sinks
++
++    @property
++    def start_position(self):
++        return self._start
++
++    @property
++    def next_position(self):
++        return self._next
++
++    @property
++    def revision(self):
++        return self._revision
++
++    @property
++    def in_transaction(self):
++        return self._in_tx
++
++    @property
++    def pending_count(self):
++        return len(self._journal) if self._in_tx else 0
++
++    @property
++    def draft_limit(self):
++        return self._draft_limit
++
++    # ----- inspection -----------------------------------------------------
++    def rows(self):
++        return tuple(self._rows) + tuple(self._journal)
++
++    def __len__(self):
++        return len(self._rows) + len(self._journal)
++
++    def __repr__(self):
++        return (f"WindowKVCache(key_dim={self._key_dim}, value_dim={self._value_dim}, "
++                f"window={self._window}, sinks={self._sinks}, "
++                f"start_position={self._start}, next_position={self._next}, "
++                f"rows={len(self)}, revision={self._revision})")
++
++    # ----- internals ------------------------------------------------------
++    def _prune(self, rows, n):
++        o, w, s = self._start, self._window, self._sinks
++        return [r for r in rows if _retained(r[0], o, n, w, s)]
++
++    def _adopt(self, start, window, sinks, next_position, rows, bump):
++        self._start = start
++        self._window = window
++        self._sinks = sinks
++        self._next = next_position
++        self._rows = list(rows)
++        self._in_tx = False
++        self._journal = []
++        self._base_rows = None
++        self._base_next = None
++        self._draft_limit = None
++        if bump:
++            self._revision += 1
++
++    # ----- mutation -------------------------------------------------------
++    def append(self, key, value):
++        k = _check_vector(key, self._key_dim, "key")
++        v = _check_vector(value, self._value_dim, "value")
++        if self._next > MAX_POSITION:
++            raise CacheLimitError("absolute-position space exhausted")
++        if self._in_tx and len(self._journal) >= self._draft_limit:
++            raise CacheLimitError("draft budget exhausted")
++        pos = self._next
++        n = pos + 1
++        if self._in_tx:
++            self._rows = self._prune(self._rows, n)
++            self._journal.append((pos, k, v))
++        else:
++            self._rows.append((pos, k, v))
++            self._rows = self._prune(self._rows, n)
++        self._next = n
++        self._revision += 1
++        return pos
++
++    def begin(self, *, max_draft=128):
++        if not _is_int(max_draft) or max_draft < 0:
++            raise ValueError("max_draft must be an int >= 0")
++        if self._in_tx:
++            raise CacheStateError("a transaction is already open")
++        self._base_rows = list(self._rows)
++        self._base_next = self._next
++        self._journal = []
++        self._draft_limit = max_draft
++        self._in_tx = True
++        self._revision += 1
++
++    def commit(self, accepted=None):
++        if accepted is not None and (not _is_int(accepted) or accepted < 0):
++            raise ValueError("accepted must be None or an int >= 0")
++        if not self._in_tx:
++            raise CacheStateError("no open transaction")
++        pending = len(self._journal)
++        if accepted is None:
++            accepted = pending
++        if accepted > pending:
++            raise ValueError("accepted exceeds pending_count")
++        n = self._base_next + accepted
++        rows = list(self._base_rows) + list(self._journal[:accepted])
++        self._rows = self._prune(rows, n)
++        self._next = n
++        self._in_tx = False
++        self._journal = []
++        self._base_rows = None
++        self._base_next = None
++        self._draft_limit = None
++        self._revision += 1
++
++    def rollback(self):
++        self.commit(0)
++
++    def fork(self, *, include_pending=False, window=None):
++        if type(include_pending) is not bool:
++            raise ValueError("include_pending must be a bool")
++        if window is not None and (not _is_int(window) or window < 1 or window > self._window):
++            raise ValueError("window must be None or an int in [1, source window]")
++        child_window = self._window if window is None else window
++        if include_pending or not self._in_tx:
++            cursor = self._next
++            source = self.rows()
++        else:
++            cursor = self._base_next
++            source = tuple(self._base_rows)
++        child = WindowKVCache(self._key_dim, self._value_dim, window=child_window,
++                              sinks=self._sinks, start_position=self._start)
++        o, s = self._start, self._sinks
++        rows = [r for r in source if _retained(r[0], o, cursor, child_window, s)]
++        child._adopt(o, child_window, s, cursor, rows, False)
++        return child

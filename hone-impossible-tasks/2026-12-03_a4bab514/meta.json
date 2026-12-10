@@ -1,0 +1,128 @@
+{
+ "archive_version": 1,
+ "archived_at": 1796266075,
+ "challenge_id": "a4bab514f4ad4aac93eaababeb19fc92",
+ "expires_at": 1796266327,
+ "hotkeys": [
+  {
+   "candidate_seq": 1003,
+   "hotkey": "5CUPrcNh9D1HPv5QwrAZECQmV7NXoFnGccSzWFXVjX1BqPHA",
+   "note": "verified: ",
+   "submission_bytes": 19413,
+   "submission_file": "submission.patch",
+   "submission_max_bytes": 1048576,
+   "submission_sha256": "7fadcb8709556d463606e86812ec0c9ab74c9cb0e650eae514a27536fc9aaea9",
+   "submission_upload_id": "4ipgAg_gjYu7bCtbWy8o_Z8GZCWnU-6v",
+   "trajectory_bytes": 4692081,
+   "trajectory_file": "trajectory.json",
+   "trajectory_max_bytes": 134217728,
+   "trajectory_sha256": "321d885371457e23e5d5a136ba0d2263e8c8a579584526fafcd744da4b8cc88f",
+   "trajectory_upload_id": "500cCofw6HzRFlBwr0mh8qeChyY4Dg0R",
+   "uid": 79,
+   "uploaded": true
+  }
+ ],
+ "identity": {
+  "authoring_version": "bulk-author-v2",
+  "execution_profile_id": "repo-polyglot-v1",
+  "instruction": "Add a new feature to this repository: Live layered defaults with command-scoped validation and immutable provenance reports.\n\nAdd mutable, ordered default layers whose rules target command paths with wildcards. Integrate them into Click's existing default lookup, parameter-source accounting, help rendering, and nested contexts. Provide detached, deterministic JSON provenance reports and validate configured parameter names before command-local parsing side effects.\n\nPublic interface: New public modules click.default_layers and click.default_reports; DefaultLayers(), MASK, DefaultResolution, capture_defaults(layers, path=()), and DefaultReport. Extend click.Context with trailing keyword default_layers=None, read-only default_layers and default_layer_path properties, and default_report(). Existing Command.context_settings, Command.make_context, Command.main, and CliRunner.invoke forward the new context keyword normally. No top-level click re-exports or new CLI switches are required.\n\nThe design and exact behavior are documented in docs/layered-defaults.md (already in the repository). Implement the feature so that it follows this description, the documentation and the public interface exactly; tests will exercise the public interface described there. Keep the rest of the project's behavior unchanged. Python 3.12 (image interpreter), offline. Run project code with PYTHONPATH=/work:/work/src; no packages can be installed.",
+  "patch_format": "unified_diff_v1",
+  "primary_language": "python",
+  "schema_version": 1,
+  "task_kind": "feature",
+  "task_type": "repository_patch_v1",
+  "verifier_policy": "command-gold-digest-v1",
+  "verifier_sha256": "d6989f4659b2ced91544ce369afd6ec49243a5e25743c89af1b2e153abf5bc2c",
+  "working_directory": ".",
+  "workspace_sha256": "50ea0ae355d9de14213b6870e5fb73f2834bdaf5a178414646d4a36c1f3a0e7e"
+ },
+ "pool": [
+  {
+   "bytes": 19413,
+   "note": "verified: ",
+   "rank": 3,
+   "seq": 1003,
+   "sha256": "7fadcb8709556d463606e86812ec0c9ab74c9cb0e650eae514a27536fc9aaea9",
+   "status": "verified"
+  },
+  {
+   "bytes": 19327,
+   "note": "verified: ",
+   "rank": 3,
+   "seq": 1002,
+   "sha256": "662f155ddab731bd2eebe012bb38617c1ec35e2aba32a04f8211ae1aee427c1e",
+   "status": "verified"
+  },
+  {
+   "bytes": 19275,
+   "note": "fix_failed: candidate output did not match the verifier",
+   "rank": 1,
+   "seq": 1001,
+   "sha256": "7af1051c0dfe08551522ac7f155003bb8d91eeb7e6ee9afcbf28f37c3859a38c",
+   "status": "own_checks_failed"
+  },
+  {
+   "bytes": 19256,
+   "note": "fix_failed: candidate output did not match the verifier",
+   "rank": 1,
+   "seq": 1000,
+   "sha256": "16bfb5bfb70ff409c6cef8989b301db51c632d475e045c3632b908bdb5833889",
+   "status": "own_checks_failed"
+  }
+ ],
+ "solve": {
+  "cost_usd": 12.6073,
+  "errors": [],
+  "model_calls": 27,
+  "model_name": "claude-opus-5-5",
+  "model_provider": "claude-cli",
+  "pristine": {
+   "runs": 2,
+   "seconds": 0.5646014090161771,
+   "skipped": 0,
+   "weak": 0
+  },
+  "review": {
+   "adjudication_capped": 0,
+   "adjudication_outcome": "",
+   "adjudications": 0,
+   "checks_superseded": 0,
+   "completion_tokens": 33094,
+   "cost_usd": 0.826983,
+   "docs_bytes": 24151,
+   "eligible": true,
+   "findings": 1,
+   "probe_cost_usd": 0.0,
+   "probe_failed": 0,
+   "probe_passed": 0,
+   "probe_runs": 0,
+   "probe_skipped": "",
+   "prompt_tokens": 22584,
+   "rejected_after_review": 0,
+   "rounds": 1,
+   "seconds": 295.1546146420296,
+   "selftest_refusals": 0,
+   "skipped": "no room",
+   "superseded_quote_in_finding": 0,
+   "untested": 10
+  },
+  "round_error": "",
+  "seconds": 941.7,
+  "stopped_because": "verified",
+  "timings": {
+   "baseline_s": 0.06,
+   "extraction_s": 0.29,
+   "verify_queue_wait_s": 0.0
+  },
+  "tool_calls": 35
+ },
+ "task_id": "cdf9832718eb7bc064a2ed948d21765d75bc7a7e51ab54ab48c1e1a305d10d12",
+ "task_type": "repository_patch_v1",
+ "workspace": {
+  "compressed_size_bytes": 417195,
+  "expanded_size_bytes": 1771520,
+  "file": "workspace.tar.zst",
+  "note": "archived",
+  "sha256": "50ea0ae355d9de14213b6870e5fb73f2834bdaf5a178414646d4a36c1f3a0e7e"
+ }
+}

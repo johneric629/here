@@ -1,0 +1,702 @@
+diff --git a/semantica/pipeline/__init__.py b/semantica/pipeline/__init__.py
+index d86dcd05b60d9c53b77637fa27ab78df0fe54130..ff735c6aa8a7dd5f7f28cc25a6d361796f608e73 100644
+--- a/semantica/pipeline/__init__.py
++++ b/semantica/pipeline/__init__.py
+@@ -38,6 +38,8 @@ Author: Semantica Contributors
+ License: MIT
+ """
+ 
++from .checkpoint_codec import CheckpointError
++from .checkpoint_store import CheckpointStore
+ from .execution_engine import (
+     ExecutionEngine,
+     ExecutionResult,
+@@ -88,6 +90,9 @@ __all__ = [
+     "ExecutionResult",
+     "PipelineStatus",
+     "ProgressTracker",
++    # Checkpoints
++    "CheckpointStore",
++    "CheckpointError",
+     # Failure handling
+     "FailureHandler",
+     "RetryHandler",
+diff --git a/semantica/pipeline/checkpoint_codec.py b/semantica/pipeline/checkpoint_codec.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..287f85a0a7b5e6fe94eda44670d184dea1a4cc04
+--- /dev/null
++++ b/semantica/pipeline/checkpoint_codec.py
+@@ -0,0 +1,178 @@
++"""
++Checkpoint codec: canonical JSON encoding and strict decoding of checkpoint values.
++
++See docs/guides/pipeline-checkpoints.md (Sections 2-4).
++"""
++
++import json
++import math
++
++from ..utils.exceptions import ValidationError
++
++__all__ = ["CheckpointError", "encode_checkpoint", "decode_checkpoint"]
++
++_MAX_DEPTH = 64
++_INT_MIN = -(2**63)
++_INT_MAX = 2**63 - 1
++
++
++class CheckpointError(ValidationError):
++    """Error raised by the checkpoint feature."""
++
++    def __init__(self, code, message):
++        super().__init__(message)
++        self.code = code
++        self.message = message
++
++    def __str__(self):
++        return f"{self.code}: {self.message}"
++
++
++def _value_error():
++    return CheckpointError("CP_VALUE", "invalid value")
++
++
++def _check_str(value):
++    try:
++        value.encode("utf-8")
++    except UnicodeEncodeError:
++        raise _value_error() from None
++
++
++def _validate(value, depth, active):
++    if depth > _MAX_DEPTH:
++        raise _value_error()
++    kind = type(value)
++    if value is None or kind is bool:
++        return
++    if kind is int:
++        if value < _INT_MIN or value > _INT_MAX:
++            raise _value_error()
++        return
++    if kind is float:
++        if not math.isfinite(value):
++            raise _value_error()
++        return
++    if kind is str:
++        _check_str(value)
++        return
++    if kind is list or kind is dict:
++        marker = id(value)
++        if marker in active:
++            raise _value_error()
++        active.add(marker)
++        try:
++            if kind is list:
++                for item in value:
++                    _validate(item, depth + 1, active)
++            else:
++                for key, item in value.items():
++                    if type(key) is not str:
++                        raise _value_error()
++                    _check_str(key)
++                    _validate(item, depth + 1, active)
++        finally:
++            active.discard(marker)
++        return
++    raise _value_error()
++
++
++def validate_value(value):
++    """Raise CP_VALUE unless ``value`` is in the checkpoint value domain."""
++    try:
++        _validate(value, 0, set())
++    except RecursionError:
++        raise _value_error() from None
++
++
++def clone_value(value):
++    """Deep copy of an in-domain value (shared references become independent)."""
++    kind = type(value)
++    if kind is dict:
++        return {key: clone_value(item) for key, item in value.items()}
++    if kind is list:
++        return [clone_value(item) for item in value]
++    return value
++
++
++def encode_checkpoint(value):
++    """Validate ``value`` and return its canonical UTF-8 JSON encoding."""
++    validate_value(value)
++    try:
++        text = json.dumps(
++            value,
++            ensure_ascii=False,
++            sort_keys=True,
++            separators=(",", ":"),
++            allow_nan=False,
++        )
++    except (ValueError, TypeError, RecursionError):
++        raise _value_error() from None
++    return text.encode("utf-8")
++
++
++class _BadJSON(Exception):
++    pass
++
++
++def _pairs_hook(pairs):
++    result = {}
++    for key, item in pairs:
++        if key in result:
++            raise _BadJSON()
++        result[key] = item
++    return result
++
++
++def _reject_constant(_token):
++    raise _BadJSON()
++
++
++class _OutOfRange:
++    """Placeholder for integer literals too long to be in range."""
++
++
++def _parse_int(token):
++    # Very long literals are out of the 64-bit range anyway; deferring them to
++    # value validation keeps JSON syntax errors ahead of value errors.
++    if len(token) > 21:
++        return _OutOfRange()
++    return int(token)
++
++
++def decode_checkpoint(payload):
++    """Strictly decode a checkpoint JSON payload (exact ``str`` or ``bytes``)."""
++    kind = type(payload)
++    if kind is bytes:
++        try:
++            text = payload.decode("utf-8", "strict")
++        except UnicodeDecodeError as error:
++            raise CheckpointError(
++                "CP_ENCODING", f"invalid UTF-8 at byte {error.start}"
++            ) from None
++    elif kind is str:
++        text = payload
++    else:
++        raise _value_error()
++
++    if text.startswith("\ufeff"):
++        raise CheckpointError("CP_ENCODING", "UTF-8 BOM is not permitted")
++
++    try:
++        value = json.loads(
++            text,
++            object_pairs_hook=_pairs_hook,
++            parse_constant=_reject_constant,
++            parse_int=_parse_int,
++        )
++    except _BadJSON:
++        raise CheckpointError("CP_JSON", "invalid JSON") from None
++    except json.JSONDecodeError:
++        raise CheckpointError("CP_JSON", "invalid JSON") from None
++    except RecursionError:
++        raise _value_error() from None
++    except (ValueError, OverflowError):
++        raise _value_error() from None
++
++    validate_value(value)
++    return value
+diff --git a/semantica/pipeline/checkpoint_runner.py b/semantica/pipeline/checkpoint_runner.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..befe9dfed3848c440704f84e3e05432d52590ecc
+--- /dev/null
++++ b/semantica/pipeline/checkpoint_runner.py
+@@ -0,0 +1,300 @@
++"""
++Serial, resumable (checkpointed) pipeline execution.
++
++See docs/guides/pipeline-checkpoints.md (Sections 6-7).
++"""
++
++import hashlib
++import time
++
++from .checkpoint_codec import (
++    CheckpointError,
++    clone_value,
++    encode_checkpoint,
++    validate_value,
++)
++
++_DOC_KEYS = frozenset(
++    {
++        "version",
++        "run_id",
++        "pipeline_name",
++        "plan_fingerprint",
++        "plan",
++        "data",
++        "status",
++        "completed",
++        "next_input",
++    }
++)
++_RECORD_KEYS = frozenset({"index", "name", "output"})
++
++
++def _options_error():
++    return CheckpointError("CP_OPTIONS", "invalid checkpoint options")
++
++
++def _plan_error():
++    return CheckpointError("CP_PLAN", "invalid checkpoint pipeline")
++
++
++def _schema_error():
++    return CheckpointError("CP_SCHEMA", "invalid checkpoint document")
++
++
++def _check_options(store, run_id, resume, max_steps):
++    for name in ("read", "compare_and_set", "export_json"):
++        try:
++            attr = getattr(store, name)
++        except Exception:
++            raise _options_error() from None
++        if not callable(attr):
++            raise _options_error()
++    if type(run_id) is not str or not run_id:
++        raise _options_error()
++    if type(resume) is not bool:
++        raise _options_error()
++    if max_steps is not None and (type(max_steps) is not int or max_steps < 0):
++        raise _options_error()
++
++
++def _build_plan(engine, pipeline):
++    try:
++        name = getattr(pipeline, "name")
++        steps = getattr(pipeline, "steps")
++    except Exception:
++        raise _plan_error() from None
++    if type(name) is not str or type(steps) is not list:
++        raise _plan_error()
++
++    names = set()
++    descriptors = []
++    for index, step in enumerate(steps):
++        try:
++            step_name = getattr(step, "name")
++            step_type = getattr(step, "step_type")
++            config = getattr(step, "config", {})
++            dependencies = list(getattr(step, "dependencies", []))
++            parallel_safe = bool(getattr(step, "parallel_safe", False))
++            delta_mode = bool(getattr(step, "delta_mode", False))
++        except Exception:
++            raise _plan_error() from None
++        if type(step_name) is not str or type(step_type) is not str:
++            raise _plan_error()
++        if step_name in names:
++            raise _plan_error()
++        names.add(step_name)
++        descriptors.append(
++            {
++                "index": index,
++                "name": step_name,
++                "step_type": step_type,
++                "config": config,
++                "dependencies": dependencies,
++                "parallel_safe": parallel_safe,
++                "delta_mode": delta_mode,
++            }
++        )
++
++    for descriptor in descriptors:
++        for dependency in descriptor["dependencies"]:
++            if type(dependency) is not str or dependency not in names:
++                raise _plan_error()
++
++    plan = {"name": name, "steps": descriptors}
++    try:
++        encoded = encode_checkpoint(plan)
++    except CheckpointError:
++        raise _plan_error() from None
++
++    try:
++        order = engine._topological_sort(steps)
++    except Exception:
++        raise _plan_error() from None
++    if len(order) != len(steps):
++        raise _plan_error()
++
++    return clone_value(plan), hashlib.sha256(encoded).hexdigest(), order
++
++
++def _in_domain(value):
++    try:
++        validate_value(value)
++    except CheckpointError:
++        return False
++    return True
++
++
++def _validate_document(document, run_id):
++    """Shape validation of a stored document (CP_SCHEMA). Returns revision."""
++    if type(document) is not dict:
++        raise _schema_error()
++    keys = set(document)
++    keys.discard("revision")
++    if keys != _DOC_KEYS:
++        raise _schema_error()
++    revision = document.get("revision")
++    if type(revision) is not int or revision < 1:
++        raise _schema_error()
++    version = document["version"]
++    if type(version) is not int or version != 1:
++        raise _schema_error()
++    if type(document["run_id"]) is not str or document["run_id"] != run_id:
++        raise _schema_error()
++    if type(document["pipeline_name"]) is not str:
++        raise _schema_error()
++    if type(document["plan_fingerprint"]) is not str:
++        raise _schema_error()
++    status = document["status"]
++    if type(status) is not str or status not in ("running", "completed"):
++        raise _schema_error()
++    completed = document["completed"]
++    if type(completed) is not list:
++        raise _schema_error()
++    for position, record in enumerate(completed):
++        if type(record) is not dict or set(record) != _RECORD_KEYS:
++            raise _schema_error()
++        index = record["index"]
++        if type(index) is not int or index < 0 or index != position:
++            raise _schema_error()
++        if type(record["name"]) is not str:
++            raise _schema_error()
++        if not _in_domain(record["output"]):
++            raise _schema_error()
++    if type(document["plan"]) is not dict or not _in_domain(document["plan"]):
++        raise _schema_error()
++    if not _in_domain(document["data"]) or not _in_domain(document["next_input"]):
++        raise _schema_error()
++    return revision
++
++
++def run_checkpointed(engine, pipeline, data, *, store, run_id, resume, max_steps):
++    start_time = time.time()
++
++    _check_options(store, run_id, resume, max_steps)
++    plan, fingerprint, order = _build_plan(engine, pipeline)
++    validate_value(data)
++
++    pipeline_name = plan["name"]
++    total = len(order)
++    order_names = [step.name for step in order]
++
++    def make_document(snapshot, completed, status, next_input):
++        return {
++            "version": 1,
++            "run_id": run_id,
++            "pipeline_name": pipeline_name,
++            "plan_fingerprint": fingerprint,
++            "plan": plan,
++            "data": snapshot,
++            "status": status,
++            "completed": completed,
++            "next_input": next_input,
++        }
++
++    wrote = False
++    if resume:
++        document = store.read(run_id)
++        revision = _validate_document(document, run_id)
++        if document["plan_fingerprint"] != fingerprint:
++            raise CheckpointError("CP_MISMATCH", "pipeline definition changed")
++        completed = document["completed"]
++        stored_names = [record["name"] for record in completed]
++        if len(stored_names) > total or stored_names != order_names[: len(stored_names)]:
++            raise _schema_error()
++        snapshot = document["data"]
++        next_input = document["next_input"]
++        status = document["status"]
++    else:
++        snapshot = clone_value(data)
++        completed = []
++        next_input = clone_value(data)
++        status = "running"
++        revision = store.compare_and_set(
++            run_id,
++            make_document(snapshot, completed, status, next_input),
++            expected_revision=0,
++        )
++        wrote = True
++
++    steps_executed = 0
++    bounded = False
++    failed_step = None
++    failed_index = None
++    errors = []
++
++    if status != "completed":
++        for index in range(len(completed), total):
++            if max_steps is not None and steps_executed >= max_steps:
++                bounded = True
++                break
++            step = order[index]
++            try:
++                result = engine._execute_step_with_retries(
++                    step,
++                    next_input,
++                    step_label=f"Executing checkpointed step: {step.name}",
++                    pipeline_name=pipeline_name,
++                )
++            except Exception as error:  # handler failure, never control flow
++                failed_step = step.name
++                failed_index = index
++                errors = [str(error)]
++                break
++            steps_executed += 1
++            validate_value(result)
++            completed = completed + [
++                {"index": index, "name": step.name, "output": clone_value(result)}
++            ]
++            next_input = clone_value(result)
++            status = "completed" if len(completed) == total else "running"
++            revision = store.compare_and_set(
++                run_id,
++                make_document(snapshot, completed, status, next_input),
++                expected_revision=revision,
++            )
++            wrote = True
++
++        if failed_step is None and len(completed) == total and status != "completed":
++            status = "completed"
++            revision = store.compare_and_set(
++                run_id,
++                make_document(snapshot, completed, status, next_input),
++                expected_revision=revision,
++            )
++            wrote = True
++
++    complete = len(completed) == total
++    success = failed_step is None
++    if success and (complete or status == "completed"):
++        output = next_input
++    else:
++        output = None
++
++    metadata = {
++        "checkpointed": True,
++        "run_id": run_id,
++        "revision": revision if wrote else 0,
++        "resumed": resume,
++        "complete": complete,
++        "bounded": bounded and not complete,
++        "steps_executed": steps_executed,
++        "completed_steps": len(completed),
++        "total_steps": total,
++        "failed_step": failed_step,
++        "failed_step_index": failed_index,
++    }
++    metrics = {
++        "execution_time": time.time() - start_time,
++        "steps_executed": steps_executed,
++        "steps_failed": 0 if success else 1,
++    }
++    from .execution_engine import ExecutionResult
++
++    return ExecutionResult(
++        success=success,
++        output=output,
++        metadata=metadata,
++        metrics=metrics,
++        errors=errors,
++    )
+diff --git a/semantica/pipeline/checkpoint_store.py b/semantica/pipeline/checkpoint_store.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..5ae048514b90dde80297833660a228cebc6f460f
+--- /dev/null
++++ b/semantica/pipeline/checkpoint_store.py
+@@ -0,0 +1,145 @@
++"""
++In-memory, thread-safe, portable checkpoint store.
++
++See docs/guides/pipeline-checkpoints.md (Section 5).
++"""
++
++import threading
++from collections.abc import Mapping
++
++from .checkpoint_codec import (
++    CheckpointError,
++    clone_value,
++    decode_checkpoint,
++    encode_checkpoint,
++    validate_value,
++)
++
++__all__ = ["CheckpointStore"]
++
++_KIND = "semantica.checkpoint_store"
++_ENVELOPE_KEYS = frozenset({"kind", "version", "runs"})
++_RECORD_KEYS = frozenset({"run_id", "revision", "checkpoint"})
++
++
++def _options_error():
++    return CheckpointError("CP_OPTIONS", "invalid checkpoint options")
++
++
++def _schema_error():
++    return CheckpointError("CP_SCHEMA", "invalid checkpoint document")
++
++
++def _check_run_id(run_id):
++    if type(run_id) is not str or not run_id:
++        raise _options_error()
++
++
++def _valid_document(checkpoint):
++    """Return True when ``checkpoint`` is an exact dict in the value domain.
++
++    The reserved top-level ``revision`` key is overwritten on write.
++    """
++    if type(checkpoint) is not dict:
++        return False
++    try:
++        validate_value(checkpoint)
++    except CheckpointError:
++        return False
++    return True
++
++
++class CheckpointStore:
++    """Thread-safe in-memory map of ``run_id`` to one checkpoint document."""
++
++    def __init__(self):
++        self._lock = threading.RLock()
++        self._runs = {}
++
++    def read(self, run_id):
++        _check_run_id(run_id)
++        with self._lock:
++            entry = self._runs.get(run_id)
++            if entry is None:
++                raise CheckpointError("CP_MISSING", "checkpoint not found")
++            revision, document = entry
++            result = clone_value(document)
++        result["revision"] = revision
++        return result
++
++    def compare_and_set(self, run_id, checkpoint, *, expected_revision):
++        _check_run_id(run_id)
++        if not _valid_document(checkpoint):
++            raise _schema_error()
++        if type(expected_revision) is not int or expected_revision < 0:
++            raise _options_error()
++        document = {
++            k: clone_value(v) for k, v in checkpoint.items() if k != "revision"
++        }
++        with self._lock:
++            entry = self._runs.get(run_id)
++            current = entry[0] if entry is not None else 0
++            if current != expected_revision:
++                raise CheckpointError("CP_CONFLICT", "checkpoint revision conflict")
++            new_revision = expected_revision + 1
++            document["revision"] = new_revision
++            self._runs[run_id] = (new_revision, document)
++        return new_revision
++
++    def export_json(self):
++        with self._lock:
++            runs = [
++                {
++                    "run_id": run_id,
++                    "revision": self._runs[run_id][0],
++                    "checkpoint": clone_value(self._runs[run_id][1]),
++                }
++                for run_id in sorted(self._runs)
++            ]
++        envelope = {"kind": _KIND, "version": 1, "runs": runs}
++        return encode_checkpoint(envelope).decode("utf-8")
++
++    @classmethod
++    def from_json(cls, payload):
++        kind = type(payload)
++        if kind is str or kind is bytes:
++            envelope = decode_checkpoint(payload)
++        elif isinstance(payload, Mapping):
++            envelope = dict(payload)
++        else:
++            raise _schema_error()
++
++        if type(envelope) is not dict or set(envelope) != _ENVELOPE_KEYS:
++            raise _schema_error()
++        if type(envelope["kind"]) is not str or envelope["kind"] != _KIND:
++            raise _schema_error()
++        if type(envelope["version"]) is not int or envelope["version"] != 1:
++            raise _schema_error()
++        records = envelope["runs"]
++        if type(records) is not list:
++            raise _schema_error()
++
++        runs = {}
++        for record in records:
++            if type(record) is not dict or set(record) != _RECORD_KEYS:
++                raise _schema_error()
++            run_id = record["run_id"]
++            revision = record["revision"]
++            checkpoint = record["checkpoint"]
++            if type(run_id) is not str or not run_id:
++                raise _schema_error()
++            if type(revision) is not int or revision < 1:
++                raise _schema_error()
++            if not _valid_document(checkpoint):
++                raise _schema_error()
++            if run_id in runs:
++                raise _schema_error()
++            document = {
++                k: clone_value(v) for k, v in checkpoint.items() if k != "revision"
++            }
++            document["revision"] = revision
++            runs[run_id] = (revision, document)
++
++        store = cls()
++        store._runs = runs
++        return store
+diff --git a/semantica/pipeline/execution_engine.py b/semantica/pipeline/execution_engine.py
+index e0067f99f6bdfe44ea3079ee0ba203f26d42a429..788f3b4d21974e3e977ef51e442f9e073bb4d62b 100644
+--- a/semantica/pipeline/execution_engine.py
++++ b/semantica/pipeline/execution_engine.py
+@@ -752,6 +752,33 @@ class ExecutionEngine:
+             )
+             raise
+ 
++    def execute_checkpointed(
++        self,
++        pipeline,
++        data=None,
++        *,
++        store,
++        run_id,
++        resume=False,
++        max_steps=None,
++    ) -> "ExecutionResult":
++        """
++        Execute a pipeline serially, persisting a checkpoint after every step.
++
++        See docs/guides/pipeline-checkpoints.md for the full contract.
++        """
++        from .checkpoint_runner import run_checkpointed
++
++        return run_checkpointed(
++            self,
++            pipeline,
++            data,
++            store=store,
++            run_id=run_id,
++            resume=resume,
++            max_steps=max_steps,
++        )
++
+     def pause_pipeline(self, pipeline_id: str) -> None:
+         """Pause pipeline execution."""
+         with self.pipeline_lock:

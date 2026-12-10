@@ -1,0 +1,317 @@
+{
+ "archive_version": 1,
+ "archived_at": 1796481525,
+ "challenge_id": "26ac8b5d5c7848fbbc586abbf8aec653",
+ "expires_at": 1796481769,
+ "hotkeys": [
+  {
+   "candidate_seq": 1001,
+   "hotkey": "5CUPrcNh9D1HPv5QwrAZECQmV7NXoFnGccSzWFXVjX1BqPHA",
+   "note": "verified: ",
+   "submission_bytes": 21960,
+   "submission_file": "submission.patch",
+   "submission_max_bytes": 1048576,
+   "submission_sha256": "d55d68dc8c1a949a0adfe7eb85b723ffd6d409aa42f5d3c7cb814eb2821ba5ad",
+   "submission_upload_id": "8BsFsJ3wHmyRoUCp3TsOjXd9f1QM1PTF",
+   "trajectory_bytes": 1730594,
+   "trajectory_file": "trajectory.json",
+   "trajectory_max_bytes": 134217728,
+   "trajectory_sha256": "89793ef5f61e2d77a30780e52c8894ba6884c09118411b64e4f58ab26d36e298",
+   "trajectory_upload_id": "Q0tr-PYpzypazFtgE9mymgBjT1Xk7yMB",
+   "uid": 84,
+   "uploaded": true
+  }
+ ],
+ "identity": {
+  "authoring_version": "bulk-author-v2",
+  "execution_profile_id": "repo-polyglot-v1",
+  "instruction": "Add a new feature to this repository: Resumable, quota-bound JsonCpp edit journals.\n\nAdd a transactional edit journal to the bundled JsonCpp library: byte-exact JSON Pointer mutations, live-document quotas, resumable execution, lossless checkpoints validated by replay, and isolated commit observers. This supports reproducible fixture transformations and mutable reference documents in parser comparison tools.\n\nPublic interface: C++17 callers include <json/journal.h> with dependencies/jsoncppdist on the include path and link the existing jsoncpp target, extended with journal_core.cpp, journal_checkpoint.cpp, and journal_session.cpp. The public namespace is Json::Journal. Session exposes load(document, patch, limits), advance(count), snapshot(), next(), usage(), checkpoint(), restore(checkpoint), subscribe(observer), and unsubscribe(id). Exact declarations and all behavioral rules are specified below and must appear in doc/jsoncpp-journal.md.\n\nThe design and exact behavior are documented in dependencies/CMakeLists.txt, doc/jsoncpp-journal.md (already in the repository). Implement the feature so that it follows this description, the documentation and the public interface exactly; tests will exercise the public interface described there. Keep the rest of the project's behavior unchanged. C++, g++ 13 only (no make/cmake in the image), offline. Build by invoking g++ directly as the check does (objects under /tmp); header-only parts are exercised by compiling and running a small driver program.",
+  "patch_format": "unified_diff_v1",
+  "primary_language": "cpp",
+  "schema_version": 1,
+  "task_kind": "feature",
+  "task_type": "repository_patch_v1",
+  "verifier_policy": "command-gold-digest-v1",
+  "verifier_sha256": "7554ec059fe68067e8458e58c1e521997cb9695df01025a627b8bcaf9144166e",
+  "working_directory": ".",
+  "workspace_sha256": "db6a55003ea16741567de4ffaef76fbcfa5e47a728e5e750f463a08586f88a6e"
+ },
+ "pool": [
+  {
+   "bytes": 21960,
+   "note": "verified: ",
+   "rank": 3,
+   "seq": 1001,
+   "sha256": "d55d68dc8c1a949a0adfe7eb85b723ffd6d409aa42f5d3c7cb814eb2821ba5ad",
+   "status": "verified"
+  },
+  {
+   "bytes": 21876,
+   "note": "verified: ",
+   "rank": 3,
+   "seq": 1000,
+   "sha256": "162675ed3709145b197ef021537670a1232b3c582b7ca8fb09b4b9ae790c9945",
+   "status": "verified"
+  }
+ ],
+ "solve": {
+  "cost_usd": 7.25888,
+  "errors": [
+   "model: transport_error  Claude CLI timed out"
+  ],
+  "model_calls": 12,
+  "model_name": "claude-opus-5-5",
+  "model_provider": "claude-cli",
+  "pristine": {
+   "runs": 2,
+   "seconds": 4.3374292640946805,
+   "skipped": 0,
+   "weak": 0
+  },
+  "review": {
+   "adjudication_capped": 0,
+   "adjudication_outcome": "",
+   "adjudications": 0,
+   "ambiguous": 0,
+   "checklist_codes": 16,
+   "checklist_edges": 28,
+   "checklist_orders": 5,
+   "checklist_outcomes": 12,
+   "checks_superseded": 0,
+   "completion_tokens": 31634,
+   "cost_usd": 0.8686574,
+   "docs_bytes": 24690,
+   "eligible": true,
+   "findings": 1,
+   "late_effort_adjudications": 0,
+   "late_effort_reviews": 1,
+   "own_check_notes": 0,
+   "probe_cost_usd": 0.0,
+   "probe_failed": 0,
+   "probe_passed": 0,
+   "probe_runs": 0,
+   "probe_skipped": "",
+   "prompt_tokens": 31650,
+   "rejected_after_review": 0,
+   "rounds": 1,
+   "seconds": 404.69062371598557,
+   "selftest_refusals": 0,
+   "setup_tmp_notes": 0,
+   "skipped": "model error (transport_error)",
+   "superseded_quote_in_finding": 0,
+   "untested": 10
+  },
+  "round_error": "",
+  "seconds": 947.9,
+  "spec_act": {
+   "adjudications": 0,
+   "ambiguous": 0,
+   "box_notes": [],
+   "box_parts": [
+    2
+   ],
+   "box_queue_wait_s": 0.0,
+   "box_runs": 2,
+   "build_fails": 0,
+   "build_labels": [],
+   "computed_got": 0,
+   "computed_mismatch": 0,
+   "confirmed": 0,
+   "cost_usd": 0.0,
+   "early": {
+    "cancelled": 0,
+    "discarded_changed": 0,
+    "discarded_cost_usd": 0.0,
+    "joined_j1": 1,
+    "joined_j2": 1,
+    "launched": 2,
+    "merged_messages": 0,
+    "not_joined": 0,
+    "unjoined_recorded": 0,
+    "wait_s": 0.0
+   },
+   "enabled": true,
+   "env_modules": [],
+   "env_notes": 0,
+   "failures_sent": 0,
+   "feedback_turns": 0,
+   "late": 0,
+   "late_left": [],
+   "no_computed": 0,
+   "no_source": 0,
+   "not_confirmed": [],
+   "outcome": "no quoted consistent failure",
+   "pre_writer_seq": null,
+   "rejected": 0,
+   "sources_excerpt": 0,
+   "sources_sent": 0,
+   "timing": [
+    {
+     "adj_s": null,
+     "box_s": 32.8,
+     "early": true,
+     "seq": 1000,
+     "start_left": 538.6,
+     "used": false
+    },
+    {
+     "adj_s": null,
+     "box_s": 24.3,
+     "early": true,
+     "seq": 1001,
+     "start_left": 291.4,
+     "used": false
+    }
+   ],
+   "unclear": 0,
+   "writer_confirmed": [],
+   "writer_wait_s": 0.0
+  },
+  "spec_shadow": {
+   "answer_bytes": 113017,
+   "answer_tokens": 145323,
+   "box": "ran (acting run)",
+   "box_seconds": null,
+   "cost_lower_bound": false,
+   "coverage": {
+    "by_kind": {
+     "example": [
+      6,
+      3
+     ],
+     "row": [
+      33,
+      11
+     ],
+     "sentence": [
+      139,
+      85
+     ]
+    },
+    "covered": 99,
+    "gap_found": 71,
+    "gap_items": 40,
+    "ms": 30.7,
+    "programs": 2,
+    "units": 178
+   },
+   "effort": "high",
+   "enabled": true,
+   "env_modules": [],
+   "env_notes": 0,
+   "failed": 0,
+   "failed_quoted": 0,
+   "failed_unquoted": 0,
+   "files": 2,
+   "finished": 6,
+   "flaky": 0,
+   "parts": [
+    {
+     "answer_bytes": 55983,
+     "answer_tokens": 70646,
+     "cost_lower_bound": false,
+     "files": 1,
+     "part": "1/2",
+     "recorded": "model_turn",
+     "request_bytes": 34289,
+     "reserve_bytes": 1005976,
+     "status": "written",
+     "thinking_tokens": 42401,
+     "writer_cost_usd": 1.50551,
+     "writer_error": "",
+     "writer_seconds": 563.3,
+     "written_left_s": 566.2
+    },
+    {
+     "answer_bytes": 57034,
+     "answer_tokens": 74677,
+     "cost_lower_bound": false,
+     "files": 1,
+     "part": "2/2",
+     "recorded": "model_turn",
+     "request_bytes": 34872,
+     "reserve_bytes": 1006752,
+     "status": "written",
+     "thinking_tokens": 46063,
+     "writer_cost_usd": 1.58736,
+     "writer_error": "",
+     "writer_seconds": 590.9,
+     "written_left_s": 538.6
+    }
+   ],
+   "passed": 305,
+   "prompt_sha": "c96ef2bcf83c",
+   "quoted": [],
+   "recorded": "model_turn",
+   "request_bytes": 69161,
+   "reserve_bytes": 2012728,
+   "runs": 6,
+   "slot_waits": 0,
+   "status": "written",
+   "thinking_tokens": 88464,
+   "writer_cost_usd": 3.09287,
+   "writer_error": "",
+   "writer_parts": 2,
+   "writer_seconds": 590.9,
+   "written_left_s": 538.6
+  },
+  "stopped_because": "verified",
+  "timings": {
+   "baseline_s": 0.62,
+   "extraction_s": 0.52,
+   "first_verified_left_s": 702.5,
+   "slow_notes": 0,
+   "slow_notes_shown": 0,
+   "started_at": 1796480578.1,
+   "verify_queue_wait_s": 0.0,
+   "verify_runs": [
+    {
+     "checks": 1,
+     "outcome": "verified",
+     "queue_wait_s": 0.0,
+     "seconds": 6.1,
+     "slow": false
+    },
+    {
+     "checks": 2,
+     "outcome": "verified",
+     "queue_wait_s": 0.0,
+     "seconds": 6.1,
+     "slow": false
+    }
+   ]
+  },
+  "tool_calls": 14,
+  "upload": {
+   "act": true,
+   "act_base_seq": null,
+   "act_base_sha": "",
+   "act_would_guard": false,
+   "anchor_rank": 3,
+   "anchor_seq": 1000,
+   "anchor_sha": "162675ed3709145b197ef021537670a1232b3c582b7ca8fb09b4b9ae790c9945",
+   "base_seq": 1000,
+   "base_sha": "162675ed3709145b197ef021537670a1232b3c582b7ca8fb09b4b9ae790c9945",
+   "differs": true,
+   "flag": false,
+   "newest_confirmed": false,
+   "newest_seq": 1001,
+   "newest_sha": "d55d68dc8c1a949a0adfe7eb85b723ffd6d409aa42f5d3c7cb814eb2821ba5ad",
+   "pre_writer_seq": null,
+   "reviewed": true,
+   "upload_rule": "newest",
+   "uploaded_seq": 1001,
+   "uploaded_sha": "d55d68dc8c1a949a0adfe7eb85b723ffd6d409aa42f5d3c7cb814eb2821ba5ad",
+   "would_anchor_first": true
+  }
+ },
+ "task_id": "8c871b3aa3f378e39de478445107f08a21c9e38c32ff9d2b5893e61fdc07925f",
+ "task_type": "repository_patch_v1",
+ "workspace": {
+  "compressed_size_bytes": 2683412,
+  "expanded_size_bytes": 31088640,
+  "file": "workspace.tar.zst",
+  "note": "archived",
+  "sha256": "db6a55003ea16741567de4ffaef76fbcfa5e47a728e5e750f463a08586f88a6e"
+ }
+}

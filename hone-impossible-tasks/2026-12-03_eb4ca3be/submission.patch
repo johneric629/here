@@ -1,0 +1,692 @@
+diff --git a/horizon/static/horizon/js/horizon.message_stream_codec.js b/horizon/static/horizon/js/horizon.message_stream_codec.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..09447ed87df8f7cd3d31911d1ffabb599c71ff4a
+--- /dev/null
++++ b/horizon/static/horizon/js/horizon.message_stream_codec.js
+@@ -0,0 +1,255 @@
++/* Horizon message stream codec.
++ *
++ * Pure, stateless parsing, validation, canonicalisation and serialisation of
++ * message stream envelopes and checkpoints. See
++ * doc/source/topics/message-streams.md, section 5.
++ */
++(function (horizon) {
++  'use strict';
++
++  // Idempotent: a second load keeps the existing module and its state.
++  if (horizon.messageStreamCodec) {
++    return;
++  }
++
++  var VERSION = 1;
++  var HEADER = 'X-Horizon-Message-Stream';
++  var ERROR_NAME = 'MessageStreamError';
++  var LEVELS = ['info', 'success', 'warning', 'error', 'danger'];
++  var LIMITS = {
++    maxStreamIdLength: 64,
++    maxDigits: 128,
++    maxMessages: 256,
++    maxStreams: 16,
++    maxPending: 256,
++    maxTextLength: 4096
++  };
++  var ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
++  var POSITIVE_RE = /^[1-9][0-9]{0,127}$/;
++  var hasOwn = Object.prototype.hasOwnProperty;
++  var toString = Object.prototype.toString;
++
++  function error(code) {
++    var err = new Error(code);
++    err.name = ERROR_NAME;
++    err.code = code;
++    return err;
++  }
++
++  function isPlainObject(value) {
++    return value !== null && typeof value === 'object' &&
++      !Array.isArray(value) && toString.call(value) === '[object Object]';
++  }
++
++  function hasExactly(value, members) {
++    if (!isPlainObject(value)) {
++      return false;
++    }
++    if (Object.keys(value).length !== members.length) {
++      return false;
++    }
++    for (var i = 0; i < members.length; i += 1) {
++      if (!hasOwn.call(value, members[i])) {
++        return false;
++      }
++    }
++    return true;
++  }
++
++  function isPositive(value) {
++    return typeof value === 'string' && POSITIVE_RE.test(value);
++  }
++
++  function isUnsigned(value) {
++    return value === '0' || isPositive(value);
++  }
++
++  function isStreamId(value) {
++    return typeof value === 'string' && ID_RE.test(value);
++  }
++
++  function isLevel(value) {
++    if (typeof value !== 'string') {
++      return false;
++    }
++    for (var i = 0; i < LEVELS.length; i += 1) {
++      if (LEVELS[i] === value) {
++        return true;
++      }
++    }
++    return false;
++  }
++
++  /* Exact comparison of two canonical decimals, without number conversion. */
++  function cmp(a, b) {
++    if (a.length !== b.length) {
++      return a.length < b.length ? -1 : 1;
++    }
++    if (a === b) {
++      return 0;
++    }
++    return a < b ? -1 : 1;
++  }
++
++  function compareSequences(a, b) {
++    if (!isUnsigned(a) || !isUnsigned(b)) {
++      throw error('BAD_STATE');
++    }
++    return cmp(a, b);
++  }
++
++  function nextSequence(value) {
++    if (!isUnsigned(value)) {
++      throw error('BAD_STATE');
++    }
++    var digits = value.split('');
++    var i = digits.length - 1;
++    while (i >= 0) {
++      if (digits[i] === '9') {
++        digits[i] = '0';
++        i -= 1;
++      } else {
++        digits[i] = String.fromCharCode(digits[i].charCodeAt(0) + 1);
++        return digits.join('');
++      }
++    }
++    return '1' + digits.join('');
++  }
++
++  /* Validate one record and return a detached copy, or null when invalid. */
++  function readRecord(value) {
++    if (!hasExactly(value, ['seq', 'level', 'text'])) {
++      return null;
++    }
++    if (!isPositive(value.seq) || !isLevel(value.level) ||
++        typeof value.text !== 'string' ||
++        value.text.length > LIMITS.maxTextLength) {
++      return null;
++    }
++    return {seq: value.seq, level: value.level, text: value.text};
++  }
++
++  function parse(text) {
++    try {
++      return JSON.parse(text);
++    } catch (e) {
++      throw error('BAD_JSON');
++    }
++  }
++
++  function validateEnvelope(doc) {
++    if (!hasExactly(doc, ['version', 'stream', 'after', 'messages'])) {
++      throw error('BAD_ENVELOPE');
++    }
++    if (doc.version !== VERSION || !isStreamId(doc.stream) ||
++        !isUnsigned(doc.after) || !Array.isArray(doc.messages) ||
++        doc.messages.length > LIMITS.maxMessages) {
++      throw error('BAD_ENVELOPE');
++    }
++    var messages = [];
++    for (var i = 0; i < doc.messages.length; i += 1) {
++      var record = readRecord(doc.messages[i]);
++      if (record === null || cmp(record.seq, doc.after) <= 0) {
++        throw error('BAD_ENVELOPE');
++      }
++      messages.push(record);
++    }
++    return {
++      version: VERSION,
++      stream: doc.stream,
++      after: doc.after,
++      messages: messages
++    };
++  }
++
++  function readEnvelope(text) {
++    if (typeof text !== 'string') {
++      throw error('BAD_ENVELOPE');
++    }
++    return validateEnvelope(parse(text));
++  }
++
++  /* Validate a whole checkpoint and return its detached canonical form. */
++  function canonicalState(doc) {
++    if (!hasExactly(doc, ['version', 'streams'])) {
++      throw error('BAD_STATE');
++    }
++    if (doc.version !== VERSION || !Array.isArray(doc.streams) ||
++        doc.streams.length > LIMITS.maxStreams) {
++      throw error('BAD_STATE');
++    }
++    var seenIds = {};
++    var total = 0;
++    var streams = [];
++    for (var i = 0; i < doc.streams.length; i += 1) {
++      var entry = doc.streams[i];
++      if (!hasExactly(entry, ['id', 'cursor', 'pending'])) {
++        throw error('BAD_STATE');
++      }
++      if (!isStreamId(entry.id) || hasOwn.call(seenIds, '$' + entry.id) ||
++          !isUnsigned(entry.cursor) || !Array.isArray(entry.pending) ||
++          entry.pending.length > LIMITS.maxPending) {
++        throw error('BAD_STATE');
++      }
++      seenIds['$' + entry.id] = true;
++      var seenSeqs = {};
++      var pending = [];
++      for (var j = 0; j < entry.pending.length; j += 1) {
++        var record = readRecord(entry.pending[j]);
++        if (record === null || cmp(record.seq, entry.cursor) <= 0 ||
++            hasOwn.call(seenSeqs, '$' + record.seq)) {
++          throw error('BAD_STATE');
++        }
++        seenSeqs['$' + record.seq] = true;
++        pending.push(record);
++      }
++      total += pending.length;
++      if (total > LIMITS.maxPending) {
++        throw error('BAD_STATE');
++      }
++      pending.sort(function (a, b) {
++        return cmp(a.seq, b.seq);
++      });
++      streams.push({id: entry.id, cursor: entry.cursor, pending: pending});
++    }
++    streams.sort(function (a, b) {
++      if (a.id === b.id) {
++        return 0;
++      }
++      return a.id < b.id ? -1 : 1;
++    });
++    return {version: VERSION, streams: streams};
++  }
++
++  function readState(text) {
++    if (typeof text !== 'string') {
++      throw error('BAD_STATE');
++    }
++    return canonicalState(parse(text));
++  }
++
++  function writeState(state) {
++    return JSON.stringify(canonicalState(state));
++  }
++
++  horizon.messageStreamCodec = {
++    VERSION: VERSION,
++    HEADER: HEADER,
++    ERROR_NAME: ERROR_NAME,
++    LEVELS: LEVELS.slice(),
++    LIMITS: {
++      maxStreamIdLength: LIMITS.maxStreamIdLength,
++      maxDigits: LIMITS.maxDigits,
++      maxMessages: LIMITS.maxMessages,
++      maxStreams: LIMITS.maxStreams,
++      maxPending: LIMITS.maxPending,
++      maxTextLength: LIMITS.maxTextLength
++    },
++    error: error,
++    readEnvelope: readEnvelope,
++    readState: readState,
++    writeState: writeState,
++    compareSequences: compareSequences,
++    nextSequence: nextSequence
++  };
++})(horizon);
+diff --git a/horizon/static/horizon/js/horizon.message_streams.js b/horizon/static/horizon/js/horizon.message_streams.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..6c748e186f9ecd7cfa59346beafd2759087b8130
+--- /dev/null
++++ b/horizon/static/horizon/js/horizon.message_streams.js
+@@ -0,0 +1,396 @@
++/* Horizon message streams: persistent, resumable, ordered notifications.
++ *
++ * Sequencer, bounded gap buffering, persistence, retry and the browser
++ * adapter. See doc/source/topics/message-streams.md, sections 6 to 9.
++ */
++(function (horizon) {
++  'use strict';
++
++  // Idempotent: a second load keeps the existing module and its state.
++  if (horizon.messageStreams) {
++    return;
++  }
++
++  var DEFAULT_KEY = 'horizon.message-streams.v1';
++  var HEADER = 'X-Horizon-Message-Stream';
++  var MAX_PENDING = 256;
++  var MAX_STREAMS = 16;
++  var PRIORITY = {STORAGE: 1, LIMIT: 2, SINK: 3};
++
++  function codec() {
++    return horizon.messageStreamCodec;
++  }
++
++  function defaultSink(record) {
++    horizon.alert(record.level, record.text);
++  }
++
++  function defaultStorage() {
++    try {
++      if (typeof window !== 'undefined' && window && window.localStorage) {
++        return window.localStorage;
++      }
++    } catch (e) {
++      return null;
++    }
++    return null;
++  }
++
++  function copyRecord(record) {
++    return {seq: record.seq, level: record.level, text: record.text};
++  }
++
++  function newResult(reason) {
++    return {
++      accepted: false,
++      stream: null,
++      delivered: [],
++      buffered: 0,
++      suppressed: 0,
++      resync: false,
++      reason: reason
++    };
++  }
++
++  function worse(current, candidate) {
++    if (!candidate) {
++      return current;
++    }
++    if (!current) {
++      return candidate;
++    }
++    return PRIORITY[candidate] > PRIORITY[current] ? candidate : current;
++  }
++
++  function create(options) {
++    var opts = (options !== null && typeof options === 'object') ? options : {};
++    var follow = typeof opts.stream === 'string' ? opts.stream : null;
++    var sink = typeof opts.sink === 'function' ? opts.sink : defaultSink;
++    var storage;
++    if (opts.storage === null) {
++      storage = null;
++    } else if (opts.storage !== undefined && typeof opts.storage === 'object') {
++      storage = opts.storage;
++    } else {
++      storage = defaultStorage();
++    }
++    var key = typeof opts.key === 'string' ? opts.key : DEFAULT_KEY;
++
++    var streams = [];   // canonical stream entries, sorted by id
++    var touched = {};   // '$' + id -> logical update stamp
++    var clock = 0;
++    var dirty = false;  // in memory state is ahead of the store
++
++    function cmp(a, b) {
++      return codec().compareSequences(a, b);
++    }
++
++    function find(id) {
++      for (var i = 0; i < streams.length; i += 1) {
++        if (streams[i].id === id) {
++          return streams[i];
++        }
++      }
++      return null;
++    }
++
++    function totalPending() {
++      var total = 0;
++      for (var i = 0; i < streams.length; i += 1) {
++        total += streams[i].pending.length;
++      }
++      return total;
++    }
++
++    function touch(id) {
++      clock += 1;
++      touched['$' + id] = clock;
++    }
++
++    function stamp(id) {
++      return touched['$' + id] || 0;
++    }
++
++    function sortStreams() {
++      streams.sort(function (a, b) {
++        if (a.id === b.id) {
++          return 0;
++        }
++        return a.id < b.id ? -1 : 1;
++      });
++    }
++
++    function evictOther(keepId) {
++      var victim = -1;
++      for (var i = 0; i < streams.length; i += 1) {
++        if (streams[i].id === keepId) {
++          continue;
++        }
++        if (victim === -1 || stamp(streams[i].id) < stamp(streams[victim].id)) {
++          victim = i;
++        }
++      }
++      if (victim === -1) {
++        return false;
++      }
++      delete touched['$' + streams[victim].id];
++      streams.splice(victim, 1);
++      return true;
++    }
++
++    function stateText() {
++      try {
++        return codec().writeState({version: codec().VERSION, streams: streams});
++      } catch (e) {
++        return '';
++      }
++    }
++
++    function load() {
++      if (storage === null || dirty) {
++        return null;
++      }
++      var raw;
++      try {
++        raw = storage.getItem(key);
++      } catch (e) {
++        // keep the in memory state: the store is unreadable, not empty
++        return 'STORAGE';
++      }
++      if (raw === null || raw === undefined || raw === '') {
++        streams = [];
++        return null;
++      }
++      try {
++        streams = codec().readState(raw).streams;
++      } catch (e) {
++        streams = [];
++        return 'STORAGE';
++      }
++      return null;
++    }
++
++    function save() {
++      if (storage === null) {
++        return null;
++      }
++      try {
++        var text = stateText();
++        if (text === '') {
++          throw new Error('STORAGE');
++        }
++        storage.setItem(key, text);
++        dirty = false;
++        return null;
++      } catch (e) {
++        dirty = true;
++        return 'STORAGE';
++      }
++    }
++
++    function insert(pending, record) {
++      var i = pending.length;
++      while (i > 0 && cmp(pending[i - 1].seq, record.seq) > 0) {
++        i -= 1;
++      }
++      pending.splice(i, 0, record);
++    }
++
++    function hasSeq(pending, seq) {
++      for (var i = 0; i < pending.length; i += 1) {
++        if (pending[i].seq === seq) {
++          return true;
++        }
++      }
++      return false;
++    }
++
++    function render(entry, record, res) {
++      try {
++        sink(copyRecord(record));
++      } catch (e) {
++        return false;
++      }
++      entry.pending.shift();
++      entry.cursor = record.seq;
++      res.delivered.push(copyRecord(record));
++      touch(entry.id);
++      return true;
++    }
++
++    function drain(entry, res) {
++      while (entry.pending.length &&
++             entry.pending[0].seq === codec().nextSequence(entry.cursor)) {
++        if (!render(entry, entry.pending[0], res)) {
++          return 'SINK';
++        }
++      }
++      return null;
++    }
++
++    function resync(entry, res) {
++      res.resync = true;
++      while (entry.pending.length) {
++        if (!render(entry, entry.pending[0], res)) {
++          return 'SINK';
++        }
++      }
++      return null;
++    }
++
++    function drainable(entry) {
++      return entry.pending.length > 0 &&
++        entry.pending[0].seq === codec().nextSequence(entry.cursor);
++    }
++
++    function ingest(headerText) {
++      if (headerText === null || headerText === undefined || headerText === '') {
++        return newResult('ABSENT');
++      }
++      var envelope;
++      try {
++        envelope = codec().readEnvelope(headerText);
++      } catch (e) {
++        return newResult(e && e.code === 'BAD_JSON' ? 'BAD_JSON' : 'BAD_ENVELOPE');
++      }
++      if (follow !== null && follow !== envelope.stream) {
++        return newResult('IGNORED');
++      }
++      var res = newResult(null);
++      res.accepted = true;
++      res.stream = envelope.stream;
++      var reason = load();
++      var before = stateText();
++
++      var entry = find(envelope.stream);
++      if (entry === null) {
++        entry = {id: envelope.stream, cursor: envelope.after, pending: []};
++        while (streams.length >= MAX_STREAMS && evictOther(entry.id)) {
++          // forget the least recently updated stream
++        }
++        streams.push(entry);
++        sortStreams();
++      }
++      touch(entry.id);
++
++      for (var i = 0; i < envelope.messages.length; i += 1) {
++        var record = envelope.messages[i];
++        if (cmp(record.seq, entry.cursor) <= 0 || hasSeq(entry.pending, record.seq)) {
++          res.suppressed += 1;
++          continue;
++        }
++        if (totalPending() + 1 > MAX_PENDING) {
++          reason = worse(reason, 'LIMIT');
++          reason = worse(reason, resync(entry, res));
++          while (totalPending() + 1 > MAX_PENDING && evictOther(entry.id)) {
++            // forget the least recently updated other stream
++          }
++          if (cmp(record.seq, entry.cursor) <= 0 ||
++              totalPending() + 1 > MAX_PENDING) {
++            res.suppressed += 1;
++            continue;
++          }
++        }
++        insert(entry.pending, copyRecord(record));
++      }
++
++      reason = worse(reason, drain(entry, res));
++      if (stateText() !== before) {
++        reason = worse(reason, save());
++      }
++      res.buffered = entry.pending.length;
++      res.reason = reason;
++      return res;
++    }
++
++    function retry() {
++      var any = false;
++      for (var i = 0; i < streams.length; i += 1) {
++        if (drainable(streams[i])) {
++          any = true;
++        }
++      }
++      if (!any) {
++        return newResult('IDLE');
++      }
++      var res = newResult(null);
++      res.accepted = true;
++      var reason = null;
++      var before = stateText();
++      for (var j = 0; j < streams.length; j += 1) {
++        if (drainable(streams[j])) {
++          if (res.stream === null) {
++            res.stream = streams[j].id;
++          }
++          reason = worse(reason, drain(streams[j], res));
++        }
++      }
++      if (stateText() !== before || dirty) {
++        reason = worse(reason, save());
++      }
++      res.buffered = totalPending();
++      res.reason = reason;
++      return res;
++    }
++
++    function snapshot() {
++      var text = stateText();
++      if (text === '') {
++        return {version: 1, streams: []};
++      }
++      return JSON.parse(text);
++    }
++
++    function reset() {
++      streams = [];
++      touched = {};
++      dirty = false;
++      if (storage !== null) {
++        try {
++          storage.removeItem(key);
++        } catch (e) {
++          // nothing to do: the next successful write replaces the value
++        }
++      }
++      return undefined;
++    }
++
++    return {
++      ingest: ingest,
++      retry: retry,
++      snapshot: snapshot,
++      reset: reset
++    };
++  }
++
++  var sharedSession = null;
++
++  function shared() {
++    if (sharedSession === null) {
++      sharedSession = create();
++    }
++    return sharedSession;
++  }
++
++  function handleResponse(jqXHR) {
++    try {
++      var header = null;
++      if (typeof jqXHR === 'string') {
++        header = jqXHR;
++      } else if (jqXHR && typeof jqXHR.getResponseHeader === 'function') {
++        header = jqXHR.getResponseHeader(HEADER);
++      }
++      return shared().ingest(header);
++    } catch (e) {
++      return newResult('ABSENT');
++    }
++  }
++
++  horizon.messageStreams = {
++    HEADER: HEADER,
++    STORAGE_KEY: DEFAULT_KEY,
++    create: create,
++    shared: shared,
++    handleResponse: handleResponse
++  };
++})(horizon);
+diff --git a/horizon/static/horizon/js/horizon.messages.js b/horizon/static/horizon/js/horizon.messages.js
+index 99f78693487715f39baefb32bc734e75cc037f99..7e1c8019e740f984b3a25b3fae099ec698217c59 100644
+--- a/horizon/static/horizon/js/horizon.messages.js
++++ b/horizon/static/horizon/js/horizon.messages.js
+@@ -62,6 +62,11 @@ horizon.autoDismissAlerts = function() {
+ horizon.addInitFunction(function () {
+   // Bind AJAX message handling.
+   $(document).ajaxComplete(function(event, request, settings){
++    var result = horizon.messageStreams ?
++      horizon.messageStreams.handleResponse(request) : {accepted: false};
++    if (result.accepted) {
++      return; // the versioned stream handled this response
++    }
+     var message_array = $.parseJSON(horizon.ajax.get_messages(request));
+     $(message_array).each(function (index, item) {
+       horizon.alert(item[0], item[1], item[2]);
+diff --git a/horizon/templates/horizon/_scripts.html b/horizon/templates/horizon/_scripts.html
+index fe91e9eabc488090eb684551c4f7415d229fcd44..0335fce9edcd3dd2680ae2796cd2455f3ba8c087 100644
+--- a/horizon/templates/horizon/_scripts.html
++++ b/horizon/templates/horizon/_scripts.html
+@@ -82,6 +82,8 @@
+ <script src='{{ STATIC_URL }}horizon/js/horizon.forms.js'></script>
+ <script src='{{ STATIC_URL }}horizon/js/horizon.formset_table.js'></script>
+ <script src='{{ STATIC_URL }}horizon/js/horizon.instances.js'></script>
++<script src='{{ STATIC_URL }}horizon/js/horizon.message_stream_codec.js'></script>
++<script src='{{ STATIC_URL }}horizon/js/horizon.message_streams.js'></script>
+ <script src='{{ STATIC_URL }}horizon/js/horizon.messages.js'></script>
+ <script src='{{ STATIC_URL }}horizon/js/horizon.modals.js'></script>
+ 

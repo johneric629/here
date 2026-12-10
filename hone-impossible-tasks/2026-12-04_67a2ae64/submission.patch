@@ -1,0 +1,699 @@
+diff --git a/pkg/cover/server.go b/pkg/cover/server.go
+index 0955c87e4661cb46a9ea2c59ae000bd3c38f6339..02f3f50ecde436646881aef0c2292c4a90403ff1 100644
+--- a/pkg/cover/server.go
++++ b/pkg/cover/server.go
+@@ -42,6 +42,7 @@ type server struct {
+ 	PersistenceFile string
+ 	IPRevise        bool // whether to do ip revise during registering
+ 	Store           Store
++	windows         *windowStore
+ }
+ 
+ // NewFileBasedServer new a file based server with persistenceFile
+@@ -94,6 +95,7 @@ func (s *server) Route(w io.Writer) *gin.Engine {
+ 		v1.POST("/cover/init", s.initSystem)
+ 		v1.GET("/cover/list", s.listServices)
+ 		v1.POST("/cover/remove", s.removeServices)
++		v1.Any("/cover/window", s.coverWindow)
+ 	}
+ 
+ 	return r
+diff --git a/pkg/cover/window.go b/pkg/cover/window.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..249349bb5419b85a01b2beadf433450d7aa9dd76
+--- /dev/null
++++ b/pkg/cover/window.go
+@@ -0,0 +1,673 @@
++/*
++ Copyright 2020 Qiniu Cloud (qiniu.com)
++
++ Licensed under the Apache License, Version 2.0 (the "License");
++ you may not use this file except in compliance with the License.
++ You may obtain a copy of the License at
++
++     http://www.apache.org/licenses/LICENSE-2.0
++
++ Unless required by applicable law or agreed to in writing, software
++ distributed under the License is distributed on an "AS IS" BASIS,
++ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ See the License for the specific language governing permissions and
++ limitations under the License.
++*/
++
++package cover
++
++import (
++	"bytes"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"io/ioutil"
++	"math"
++	"net/http"
++	"regexp"
++	"sort"
++	"strconv"
++	"strings"
++	"sync"
++	"time"
++	"unicode/utf8"
++
++	"github.com/gin-gonic/gin"
++)
++
++const (
++	windowMaxBody    = 65536
++	windowMaxProfile = 1048576
++	windowMaxTargets = 128
++)
++
++var windowSessionRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
++
++var windowClient = &http.Client{
++	Timeout:   2 * time.Second,
++	Transport: &http.Transport{Proxy: nil},
++	CheckRedirect: func(*http.Request, []*http.Request) error {
++		return http.ErrUseLastResponse
++	},
++}
++
++// windowStore holds the coverage window state of one server object.
++type windowStore struct {
++	mu       sync.Mutex
++	sessions map[string]*windowSession
++}
++
++type windowSession struct {
++	revision  int64
++	baselines map[string]*winProfile
++}
++
++type winKey struct {
++	file           string
++	sl, sc, el, ec int64
++}
++
++type winBlock struct {
++	numStmt int64
++	count   int64
++}
++
++type winProfile struct {
++	mode   string
++	blocks map[winKey]winBlock
++}
++
++var windowInitMu sync.Mutex
++
++func (s *server) windowState() *windowStore {
++	windowInitMu.Lock()
++	defer windowInitMu.Unlock()
++	if s.windows == nil {
++		s.windows = &windowStore{sessions: map[string]*windowSession{}}
++	}
++	return s.windows
++}
++
++type windowRequest struct {
++	Session   *string  `json:"session"`
++	Revision  *int64   `json:"revision"`
++	Commit    *bool    `json:"commit"`
++	Force     *bool    `json:"force"`
++	Reset     *string  `json:"reset"`
++	Service   []string `json:"service"`
++	Address   []string `json:"address"`
++	CoverFile []string `json:"coverfile"`
++	SkipFile  []string `json:"skipfile"`
++}
++
++type windowTarget struct {
++	Address  string   `json:"address"`
++	Services []string `json:"services"`
++}
++
++type windowFailure struct {
++	Address string `json:"address"`
++	Code    string `json:"code"`
++}
++
++type windowResponse struct {
++	Session   string          `json:"session"`
++	Revision  int64           `json:"revision"`
++	Committed bool            `json:"committed"`
++	Profile   string          `json:"profile"`
++	Targets   []windowTarget  `json:"targets"`
++	Failures  []windowFailure `json:"failures"`
++	Resets    []string        `json:"resets"`
++}
++
++type windowError struct {
++	status  int
++	code    string
++	address string
++}
++
++func winErr(code, address string) *windowError {
++	status := http.StatusBadRequest
++	switch code {
++	case "selection":
++		status = http.StatusNotFound
++	case "revision_conflict", "reset", "incompatible":
++		status = http.StatusConflict
++	case "no_profiles", "overflow":
++		status = http.StatusUnprocessableEntity
++	case "worker", "profile":
++		status = http.StatusBadGateway
++	}
++	return &windowError{status: status, code: code, address: address}
++}
++
++func writeWindowJSON(c *gin.Context, status int, v interface{}) {
++	b, err := json.Marshal(v)
++	if err != nil {
++		status = http.StatusInternalServerError
++		b = []byte(`{"error":{"code":"bad_request","address":""}}`)
++	}
++	c.Data(status, "application/json; charset=utf-8", b)
++}
++
++// coverWindow serves POST /v1/cover/window
++func (s *server) coverWindow(c *gin.Context) {
++	resp, werr := s.runWindow(c.Request)
++	if werr != nil {
++		writeWindowJSON(c, werr.status, map[string]interface{}{
++			"error": map[string]string{"code": werr.code, "address": werr.address},
++		})
++		return
++	}
++	writeWindowJSON(c, http.StatusOK, resp)
++}
++
++func isJSONSpace(b byte) bool {
++	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
++}
++
++func (s *server) runWindow(r *http.Request) (*windowResponse, *windowError) {
++	// phase 1: read, decode, validate, compile
++	if r.Method != http.MethodPost {
++		return nil, winErr("bad_request", "")
++	}
++	if r.Body == nil {
++		return nil, winErr("bad_request", "")
++	}
++	body, err := ioutil.ReadAll(io.LimitReader(r.Body, windowMaxBody+1))
++	if err != nil || len(body) > windowMaxBody {
++		return nil, winErr("bad_request", "")
++	}
++	dec := json.NewDecoder(bytes.NewReader(body))
++	dec.DisallowUnknownFields()
++	var req windowRequest
++	if err := dec.Decode(&req); err != nil {
++		return nil, winErr("bad_request", "")
++	}
++	for _, b := range body[dec.InputOffset():] {
++		if !isJSONSpace(b) {
++			return nil, winErr("bad_request", "")
++		}
++	}
++	if req.Session == nil || !windowSessionRe.MatchString(*req.Session) {
++		return nil, winErr("bad_request", "")
++	}
++	if req.Revision == nil || *req.Revision < 0 {
++		return nil, winErr("bad_request", "")
++	}
++	session := *req.Session
++	commit := true
++	if req.Commit != nil {
++		commit = *req.Commit
++	}
++	force := req.Force != nil && *req.Force
++	rebase := false
++	if req.Reset != nil {
++		switch *req.Reset {
++		case "", "reject":
++		case "rebase":
++			rebase = true
++		default:
++			return nil, winErr("bad_request", "")
++		}
++	}
++	if len(req.Service) > 0 && len(req.Address) > 0 {
++		return nil, winErr("bad_request", "")
++	}
++	for _, v := range req.Service {
++		if v == "" {
++			return nil, winErr("bad_request", "")
++		}
++	}
++	for _, v := range req.Address {
++		if v == "" {
++			return nil, winErr("bad_request", "")
++		}
++	}
++	var coverRes, skipRes []*regexp.Regexp
++	for _, p := range req.CoverFile {
++		re, err := regexp.Compile(p)
++		if err != nil {
++			return nil, winErr("bad_request", "")
++		}
++		coverRes = append(coverRes, re)
++	}
++	for _, p := range req.SkipFile {
++		re, err := regexp.Compile(p)
++		if err != nil {
++			return nil, winErr("bad_request", "")
++		}
++		skipRes = append(skipRes, re)
++	}
++
++	// phase 2: lock and compare the revision
++	st := s.windowState()
++	st.mu.Lock()
++	defer st.mu.Unlock()
++	sess := st.sessions[session]
++	var current int64
++	if sess != nil {
++		current = sess.revision
++	}
++	if *req.Revision != current {
++		return nil, winErr("revision_conflict", "")
++	}
++
++	// phase 3: one registry snapshot, selection
++	all := s.Store.GetAll()
++	addrNames := map[string]map[string]bool{}
++	for name, addrs := range all {
++		for _, a := range addrs {
++			if addrNames[a] == nil {
++				addrNames[a] = map[string]bool{}
++			}
++			addrNames[a][name] = true
++		}
++	}
++	selected := map[string]bool{}
++	if len(req.Service) > 0 {
++		for _, name := range req.Service {
++			addrs, ok := all[name]
++			if !ok || len(addrs) == 0 {
++				if !force {
++					return nil, winErr("selection", "")
++				}
++				continue
++			}
++			for _, a := range addrs {
++				selected[a] = true
++			}
++		}
++	} else if len(req.Address) > 0 {
++		for _, a := range req.Address {
++			if _, ok := addrNames[a]; !ok {
++				if !force {
++					return nil, winErr("selection", "")
++				}
++				continue
++			}
++			selected[a] = true
++		}
++	} else {
++		for a := range addrNames {
++			selected[a] = true
++		}
++	}
++	if len(selected) > windowMaxTargets {
++		return nil, winErr("bad_request", "")
++	}
++	targets := make([]string, 0, len(selected))
++	for a := range selected {
++		targets = append(targets, a)
++	}
++	sort.Strings(targets)
++	if len(targets) == 0 {
++		return nil, winErr("no_profiles", "")
++	}
++
++	// phase 4: collection
++	failures := []windowFailure{}
++	bodies := make([][]byte, len(targets))
++	collected := make([]bool, len(targets))
++	for i, a := range targets {
++		b, err := fetchWindowProfile(a)
++		if err != nil {
++			if !force {
++				return nil, winErr("worker", a)
++			}
++			failures = append(failures, windowFailure{Address: a, Code: "worker"})
++			continue
++		}
++		bodies[i] = b
++		collected[i] = true
++	}
++
++	// phase 5: parsing
++	var order []string
++	parsed := map[string]*winProfile{}
++	for i, a := range targets {
++		if !collected[i] {
++			continue
++		}
++		p, perr := parseWindowProfile(bodies[i])
++		if perr != nil {
++			if perr.code != "profile" {
++				return nil, perr
++			}
++			if !force {
++				return nil, winErr("profile", a)
++			}
++			failures = append(failures, windowFailure{Address: a, Code: "profile"})
++			continue
++		}
++		order = append(order, a)
++		parsed[a] = p
++	}
++	if len(order) == 0 {
++		return nil, winErr("no_profiles", "")
++	}
++	sort.Slice(failures, func(i, j int) bool { return failures[i].Address < failures[j].Address })
++
++	// phase 6: deltas and reset detection
++	var baselines map[string]*winProfile
++	if sess != nil {
++		baselines = sess.baselines
++	}
++	resets := []string{}
++	deltas := make([]*winProfile, len(order))
++	for i, a := range order {
++		cur := parsed[a]
++		base, has := baselines[a]
++		if !has {
++			deltas[i] = cur
++			continue
++		}
++		if windowIsReset(base, cur) {
++			if !rebase {
++				return nil, winErr("reset", a)
++			}
++			resets = append(resets, a)
++			deltas[i] = cur
++			continue
++		}
++		d := &winProfile{mode: cur.mode, blocks: make(map[winKey]winBlock, len(cur.blocks))}
++		for k, b := range cur.blocks {
++			d.blocks[k] = winBlock{numStmt: b.numStmt, count: b.count - base.blocks[k].count}
++		}
++		deltas[i] = d
++	}
++
++	// phase 7: compatibility and aggregation
++	mode := deltas[0].mode
++	for _, d := range deltas {
++		if d.mode != mode {
++			return nil, winErr("incompatible", "")
++		}
++	}
++	topo := map[string]map[winKey]int64{}
++	for _, d := range deltas {
++		local := map[string]map[winKey]int64{}
++		for k, b := range d.blocks {
++			m := local[k.file]
++			if m == nil {
++				m = map[winKey]int64{}
++				local[k.file] = m
++			}
++			m[k] = b.numStmt
++		}
++		for f, m := range local {
++			t, ok := topo[f]
++			if !ok {
++				topo[f] = m
++				continue
++			}
++			if len(t) != len(m) {
++				return nil, winErr("incompatible", "")
++			}
++			for k, n := range m {
++				if tn, ok := t[k]; !ok || tn != n {
++					return nil, winErr("incompatible", "")
++				}
++			}
++		}
++	}
++	merged := map[winKey]winBlock{}
++	for _, d := range deltas {
++		for k, b := range d.blocks {
++			old, ok := merged[k]
++			if !ok {
++				merged[k] = b
++				continue
++			}
++			c, ok := combineWindowCount(mode, old.count, b.count)
++			if !ok {
++				return nil, winErr("overflow", "")
++			}
++			old.count = c
++			merged[k] = old
++		}
++	}
++
++	// phase 8: filtering and rendering
++	keys := make([]winKey, 0, len(merged))
++	for k := range merged {
++		if len(coverRes) > 0 && !matchAny(coverRes, k.file) {
++			continue
++		}
++		if matchAny(skipRes, k.file) {
++			continue
++		}
++		keys = append(keys, k)
++	}
++	sort.Slice(keys, func(i, j int) bool { return lessWinKey(keys[i], keys[j]) })
++	var sb strings.Builder
++	sb.WriteString("mode: " + mode + "\n")
++	for _, k := range keys {
++		b := merged[k]
++		fmt.Fprintf(&sb, "%s:%d.%d,%d.%d %d %d\n", k.file, k.sl, k.sc, k.el, k.ec, b.numStmt, b.count)
++	}
++
++	// phase 9: commit
++	revision := current
++	if commit {
++		if sess == nil {
++			sess = &windowSession{baselines: map[string]*winProfile{}}
++			st.sessions[session] = sess
++		}
++		sess.revision++
++		for _, a := range order {
++			sess.baselines[a] = parsed[a]
++		}
++		revision = sess.revision
++	}
++
++	resp := &windowResponse{
++		Session:   session,
++		Revision:  revision,
++		Committed: commit,
++		Profile:   sb.String(),
++		Targets:   []windowTarget{},
++		Failures:  failures,
++		Resets:    resets,
++	}
++	for _, a := range order {
++		names := []string{}
++		for n := range addrNames[a] {
++			names = append(names, n)
++		}
++		sort.Strings(names)
++		resp.Targets = append(resp.Targets, windowTarget{Address: a, Services: names})
++	}
++	return resp, nil
++}
++
++func matchAny(res []*regexp.Regexp, s string) bool {
++	for _, re := range res {
++		if re.MatchString(s) {
++			return true
++		}
++	}
++	return false
++}
++
++func lessWinKey(a, b winKey) bool {
++	if a.file != b.file {
++		return a.file < b.file
++	}
++	if a.sl != b.sl {
++		return a.sl < b.sl
++	}
++	if a.sc != b.sc {
++		return a.sc < b.sc
++	}
++	if a.el != b.el {
++		return a.el < b.el
++	}
++	return a.ec < b.ec
++}
++
++func combineWindowCount(mode string, a, b int64) (int64, bool) {
++	if mode == "set" {
++		if a != 0 || b != 0 {
++			return 1, true
++		}
++		return 0, true
++	}
++	if a > math.MaxInt64-b {
++		return 0, false
++	}
++	return a + b, true
++}
++
++func windowIsReset(base, cur *winProfile) bool {
++	if base.mode != cur.mode || len(base.blocks) != len(cur.blocks) {
++		return true
++	}
++	for k, b := range base.blocks {
++		c, ok := cur.blocks[k]
++		if !ok || c.numStmt != b.numStmt || c.count < b.count {
++			return true
++		}
++	}
++	return false
++}
++
++func fetchWindowProfile(addr string) ([]byte, error) {
++	req, err := http.NewRequest(http.MethodPost, addr+"/v1/cover/profile", strings.NewReader("{}"))
++	if err != nil {
++		return nil, err
++	}
++	if (req.URL.Scheme != "http" && req.URL.Scheme != "https") || req.URL.Host == "" {
++		return nil, errors.New("invalid address")
++	}
++	req.Header.Set("Content-Type", "application/json")
++	resp, err := windowClient.Do(req)
++	if err != nil {
++		return nil, err
++	}
++	defer resp.Body.Close()
++	if resp.StatusCode != http.StatusOK {
++		return nil, errors.New("unexpected status")
++	}
++	b, err := ioutil.ReadAll(io.LimitReader(resp.Body, windowMaxProfile+1))
++	if err != nil {
++		return nil, err
++	}
++	if len(b) > windowMaxProfile {
++		return nil, errors.New("profile too large")
++	}
++	return b, nil
++}
++
++// parseWindowDec parses a strict decimal number without sign or leading zero.
++func parseWindowDec(s string, min, max int64) (int64, bool) {
++	if s == "" || (len(s) > 1 && s[0] == '0') {
++		return 0, false
++	}
++	for i := 0; i < len(s); i++ {
++		if s[i] < '0' || s[i] > '9' {
++			return 0, false
++		}
++	}
++	v, err := strconv.ParseInt(s, 10, 64)
++	if err != nil || v < min || v > max {
++		return 0, false
++	}
++	return v, true
++}
++
++func parseWindowLine(line string) (winKey, int64, int64, bool) {
++	var k winKey
++	sp2 := strings.LastIndexByte(line, ' ')
++	if sp2 < 0 {
++		return k, 0, 0, false
++	}
++	cStr, rest := line[sp2+1:], line[:sp2]
++	sp1 := strings.LastIndexByte(rest, ' ')
++	if sp1 < 0 {
++		return k, 0, 0, false
++	}
++	nStr, rest := rest[sp1+1:], rest[:sp1]
++	colon := strings.LastIndexByte(rest, ':')
++	if colon <= 0 {
++		return k, 0, 0, false
++	}
++	file, coords := rest[:colon], rest[colon+1:]
++	se := strings.Split(coords, ",")
++	if len(se) != 2 {
++		return k, 0, 0, false
++	}
++	start := strings.Split(se[0], ".")
++	end := strings.Split(se[1], ".")
++	if len(start) != 2 || len(end) != 2 {
++		return k, 0, 0, false
++	}
++	var ok bool
++	vals := make([]int64, 4)
++	for i, s := range []string{start[0], start[1], end[0], end[1]} {
++		if vals[i], ok = parseWindowDec(s, 1, math.MaxInt32); !ok {
++			return k, 0, 0, false
++		}
++	}
++	if vals[2] < vals[0] || (vals[2] == vals[0] && vals[3] < vals[1]) {
++		return k, 0, 0, false
++	}
++	n, ok := parseWindowDec(nStr, 0, math.MaxInt32)
++	if !ok {
++		return k, 0, 0, false
++	}
++	c, ok := parseWindowDec(cStr, 0, math.MaxInt64)
++	if !ok {
++		return k, 0, 0, false
++	}
++	k = winKey{file: file, sl: vals[0], sc: vals[1], el: vals[2], ec: vals[3]}
++	return k, n, c, true
++}
++
++func parseWindowProfile(body []byte) (*winProfile, *windowError) {
++	bad := winErr("profile", "")
++	if !utf8.Valid(body) {
++		return nil, bad
++	}
++	text := string(body)
++	if strings.HasSuffix(text, "\n") {
++		text = text[:len(text)-1]
++	}
++	lines := strings.Split(text, "\n")
++	p := &winProfile{blocks: map[winKey]winBlock{}}
++	switch lines[0] {
++	case "mode: set":
++		p.mode = "set"
++	case "mode: count":
++		p.mode = "count"
++	case "mode: atomic":
++		p.mode = "atomic"
++	default:
++		return nil, bad
++	}
++	for _, line := range lines[1:] {
++		k, n, c, ok := parseWindowLine(line)
++		if !ok {
++			return nil, bad
++		}
++		if p.mode == "set" && c > 1 {
++			return nil, bad
++		}
++		old, exists := p.blocks[k]
++		if !exists {
++			p.blocks[k] = winBlock{numStmt: n, count: c}
++			continue
++		}
++		if old.numStmt != n {
++			return nil, bad
++		}
++		sum, ok := combineWindowCount(p.mode, old.count, c)
++		if !ok {
++			return nil, winErr("overflow", "")
++		}
++		old.count = sum
++		p.blocks[k] = old
++	}
++	return p, nil
++}

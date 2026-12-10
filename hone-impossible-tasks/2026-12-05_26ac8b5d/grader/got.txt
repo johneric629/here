@@ -1,0 +1,101 @@
+OBS fresh-empty-execution: ok applied=0 next=0 state=null
+OBS resumed-array-edits: load=ok/op=none/next=0/applied=0/usage=5,4,2 zero=ok/op=none/next=0/applied=0/usage=5,4,2 step=ok/op=none/next=1/applied=1/usage=6,5,2 state={x"61":[x"41",x"42",x"43"]} cursor=0 usage=5,4,2 step=ok/op=none/next=2/applied=1/usage=6,5,2 state={x"61":[x"41",x"58",x"42",x"43"]} cursor=1 usage=6,5,2 step=ok/op=none/next=3/applied=1/usage=5,4,2 state={x"61":[x"41",x"58",x"59",x"43"]} cursor=2 usage=6,5,2 step=ok/op=none/next=4/applied=1/usage=5,4,2 state={x"61":[x"58",x"59",x"43"]} cursor=3 usage=5,4,2 step=ok/op=none/next=5/applied=1/usage=6,5,2 state={x"61":[x"59",x"43",x"58"]} cursor=4 usage=5,4,2 end=ok/op=none/next=5/applied=0/usage=6,5,2
+OBS root-remove: load=ok/op=none/next=0/applied=0/usage=2,1,1 run=ok/op=none/next=1/applied=1/usage=1,0,0 state=null cursor=1 usage=1,0,0
+OBS root-replace-null: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=ok/op=none/next=1/applied=1/usage=3,0,1 state=[i1,null] cursor=1 usage=3,0,1
+OBS root-add: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=ok/op=none/next=1/applied=1/usage=1,4,0 state=x"726f6f74" cursor=1 usage=1,4,0
+OBS child-to-root: load=ok/op=none/next=0/applied=0/usage=5,2,2 run=ok/op=none/next=1/applied=1/usage=3,0,1 state=[i1,i2] cursor=1 usage=3,0,1
+OBS root-copy-descendant: load=ok/op=none/next=0/applied=0/usage=2,1,1 run=ok/op=none/next=1/applied=1/usage=4,7,2 state={x"61":i1,x"7361766564":{x"61":i1}} cursor=1 usage=4,7,2
+OBS ancestor-copy: load=ok/op=none/next=0/applied=0/usage=3,2,2 run=ok/op=none/next=1/applied=1/usage=5,4,3 state={x"61":{x"62":i1,x"63":{x"62":i1}}} cursor=1 usage=5,4,3
+OBS object-overwrite: load=ok/op=none/next=0/applied=0/usage=4,1,2 run=ok/op=none/next=1/applied=1/usage=2,1,1 state={x"78":null} cursor=1 usage=2,1,1
+OBS replace-absent: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=missing/op=0/next=0/applied=0/usage=1,0,0 state={} cursor=0 usage=1,0,0
+OBS remove-absent: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=missing/op=0/next=0/applied=0/usage=1,0,0 state={} cursor=0 usage=1,0,0
+OBS present-null: load=ok/op=none/next=0/applied=0/usage=2,1,1 run=ok/op=none/next=1/applied=1/usage=2,1,1 state={x"78":null} cursor=1 usage=2,1,1
+OBS null-descent: load=ok/op=none/next=0/applied=0/usage=2,1,1 run=wrong_type/op=0/next=0/applied=0/usage=2,1,1 state={x"78":null} cursor=0 usage=2,1,1
+OBS missing-parent: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=missing/op=0/next=0/applied=0/usage=1,0,0 state={} cursor=0 usage=1,0,0
+OBS scalar-descent: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=wrong_type/op=0/next=0/applied=0/usage=1,0,0 state=i4 cursor=0 usage=1,0,0
+OBS escaped-byte-keys: load=ok/op=none/next=0/applied=0/usage=11,22,2 run=ok/op=none/next=8/applied=8/usage=11,21,2 state={x"":{x"":i15},x"20":i4,x"253230":i13,x"2d":i17,x"2f":i12,x"3031":i16,x"61007a00":x"6e00",x"7e31":i11,x"ff":x"62797465"} cursor=8 usage=11,21,2
+OBS trailing-empty-token: load=ok/op=none/next=0/applied=0/usage=3,1,2 run=ok/op=none/next=1/applied=1/usage=3,1,2 state={x"61":{x"":i3}} cursor=1 usage=3,1,2
+OBS tilde-whole-validation: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=invalid_pointer/op=0/next=0/applied=0/usage=1,0,0 state={} cursor=0 usage=1,0,0
+OBS terminal-tilde: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=invalid_pointer/op=0/next=0/applied=0/usage=1,0,0 state={} cursor=0 usage=1,0,0
+OBS fragment-not-pointer: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=invalid_pointer/op=0/next=0/applied=0/usage=1,0,0 state={} cursor=0 usage=1,0,0
+OBS plain-not-pointer: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=invalid_pointer/op=0/next=0/applied=0/usage=1,0,0 state={} cursor=0 usage=1,0,0
+OBS index-leading-zero: load=ok/op=none/next=0/applied=0/usage=3,0,1 run=invalid_index/op=0/next=0/applied=0/usage=3,0,1 state=[i10,i20] cursor=0 usage=3,0,1
+OBS index-plus: load=ok/op=none/next=0/applied=0/usage=3,0,1 run=invalid_index/op=0/next=0/applied=0/usage=3,0,1 state=[i10,i20] cursor=0 usage=3,0,1
+OBS index-negative: load=ok/op=none/next=0/applied=0/usage=3,0,1 run=invalid_index/op=0/next=0/applied=0/usage=3,0,1 state=[i10,i20] cursor=0 usage=3,0,1
+OBS index-empty: load=ok/op=none/next=0/applied=0/usage=3,0,1 run=invalid_index/op=0/next=0/applied=0/usage=3,0,1 state=[i10,i20] cursor=0 usage=3,0,1
+OBS index-space: load=ok/op=none/next=0/applied=0/usage=3,0,1 run=invalid_index/op=0/next=0/applied=0/usage=3,0,1 state=[i10,i20] cursor=0 usage=3,0,1
+OBS index-overflow: load=ok/op=none/next=0/applied=0/usage=3,0,1 run=invalid_index/op=0/next=0/applied=0/usage=3,0,1 state=[i10,i20] cursor=0 usage=3,0,1
+OBS index-huge: load=ok/op=none/next=0/applied=0/usage=3,0,1 run=invalid_index/op=0/next=0/applied=0/usage=3,0,1 state=[i10,i20] cursor=0 usage=3,0,1
+OBS index-boundary-missing: load=ok/op=none/next=0/applied=0/usage=3,0,1 run=missing/op=0/next=0/applied=0/usage=3,0,1 state=[i10,i20] cursor=0 usage=3,0,1
+OBS index-end-missing: load=ok/op=none/next=0/applied=0/usage=3,0,1 run=missing/op=0/next=0/applied=0/usage=3,0,1 state=[i10,i20] cursor=0 usage=3,0,1
+OBS index-dash-read: load=ok/op=none/next=0/applied=0/usage=3,0,1 run=invalid_index/op=0/next=0/applied=0/usage=3,0,1 state=[i10,i20] cursor=0 usage=3,0,1
+OBS array-end-insertion: load=ok/op=none/next=0/applied=0/usage=3,0,1 run=ok/op=none/next=1/applied=1/usage=4,0,1 state=[i10,i20,i30] cursor=1 usage=4,0,1
+OBS array-gap: load=ok/op=none/next=0/applied=0/usage=3,0,1 run=missing/op=0/next=0/applied=0/usage=3,0,1 state=[i10,i20] cursor=0 usage=3,0,1
+OBS array-dash-intermediate: load=ok/op=none/next=0/applied=0/usage=3,0,2 run=invalid_index/op=0/next=0/applied=0/usage=3,0,2 state=[[i1]] cursor=0 usage=3,0,2
+OBS walk-missing-before-index: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=missing/op=0/next=0/applied=0/usage=1,0,0 state={} cursor=0 usage=1,0,0
+OBS walk-type-before-index: load=ok/op=none/next=0/applied=0/usage=2,0,1 run=wrong_type/op=0/next=0/applied=0/usage=2,0,1 state=[null] cursor=0 usage=2,0,1
+OBS source-before-destination: load=ok/op=none/next=0/applied=0/usage=3,1,2 run=invalid_index/op=0/next=0/applied=0/usage=3,1,2 state={x"61":[i1]} cursor=0 usage=3,1,2
+OBS source-pointer-before-lookup: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=invalid_pointer/op=0/next=0/applied=0/usage=1,0,0 state={} cursor=0 usage=1,0,0
+OBS destination-syntax-before-source: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=invalid_pointer/op=0/next=0/applied=0/usage=1,0,0 state={} cursor=0 usage=1,0,0
+OBS prefix-before-missing: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=invalid_move/op=0/next=0/applied=0/usage=1,0,0 state={} cursor=0 usage=1,0,0
+OBS root-prefix-rejection: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=invalid_move/op=0/next=0/applied=0/usage=1,0,0 state={} cursor=0 usage=1,0,0
+OBS prefix-token-boundary: load=ok/op=none/next=0/applied=0/usage=3,3,1 run=ok/op=none/next=1/applied=1/usage=3,3,2 state={x"6162":{x"63":i1}} cursor=1 usage=3,3,2
+OBS escaped-prefix-rejection: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=invalid_move/op=0/next=0/applied=0/usage=1,0,0 state={} cursor=0 usage=1,0,0
+OBS identical-move: load=ok/op=none/next=0/applied=0/usage=4,1,2 run=ok/op=none/next=1/applied=1/usage=4,1,2 state={x"61":[i1,i2]} cursor=1 usage=4,1,2
+OBS identical-missing-move: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=missing/op=0/next=0/applied=0/usage=1,0,0 state={} cursor=0 usage=1,0,0
+OBS dash-source-rejection: load=ok/op=none/next=0/applied=0/usage=3,0,1 run=invalid_index/op=0/next=0/applied=0/usage=3,0,1 state=[i1,i2] cursor=0 usage=3,0,1
+OBS post-removal-range: load=ok/op=none/next=0/applied=0/usage=4,0,1 run=missing/op=0/next=0/applied=0/usage=4,0,1 state=[i1,i2,i3] cursor=0 usage=4,0,1
+OBS post-removal-parent: load=ok/op=none/next=0/applied=0/usage=3,2,1 run=wrong_type/op=0/next=0/applied=0/usage=3,2,1 state={x"61":i9,x"62":null} cursor=0 usage=3,2,1
+OBS post-removal-shift: load=ok/op=none/next=0/applied=0/usage=4,1,1 run=ok/op=none/next=1/applied=1/usage=4,4,2 state=[{},{x"6b6579":x"78"}] cursor=1 usage=4,4,2
+OBS deferred-shape-retry: load=ok/op=none/next=0/applied=0/usage=1,0,0 first=ok/op=none/next=1/applied=1/usage=2,1,1 bad=invalid_patch/op=1/next=1/applied=0/usage=2,1,1 zero=ok/op=none/next=1/applied=0/usage=2,1,1 retry=invalid_patch/op=1/next=1/applied=0/usage=2,1,1 state={x"61":i1} cursor=1 usage=2,1,1
+OBS shape-before-pointer: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=invalid_patch/op=0/next=0/applied=0/usage=1,0,0 state=null cursor=0 usage=1,0,0
+OBS shape-missing-value: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=invalid_patch/op=0/next=0/applied=0/usage=1,0,0 state={} cursor=0 usage=1,0,0
+OBS shape-path-type: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=invalid_patch/op=0/next=0/applied=0/usage=1,0,0 state=null cursor=0 usage=1,0,0
+OBS shape-source-type: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=invalid_patch/op=0/next=0/applied=0/usage=1,0,0 state=null cursor=0 usage=1,0,0
+OBS shape-unknown-name: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=invalid_patch/op=0/next=0/applied=0/usage=1,0,0 state=null cursor=0 usage=1,0,0
+OBS shape-nonobject: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=invalid_patch/op=0/next=0/applied=0/usage=1,0,0 state=null cursor=0 usage=1,0,0
+OBS shape-byte-exact-name: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=invalid_patch/op=0/next=0/applied=0/usage=1,0,0 state=null cursor=0 usage=1,0,0
+OBS signed-unsigned-test: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=test_failed/op=0/next=0/applied=0/usage=1,0,0 state=i1 cursor=0 usage=1,0,0
+OBS integer-real-test: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=test_failed/op=0/next=0/applied=0/usage=1,0,0 state=i1 cursor=0 usage=1,0,0
+OBS real-zeros-test: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=ok/op=none/next=1/applied=1/usage=1,0,0 state=real-bits="8000000000000000" cursor=1 usage=1,0,0
+OBS unsigned-test: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=ok/op=none/next=1/applied=1/usage=1,0,0 state=u18446744073709551615 cursor=1 usage=1,0,0
+OBS overwriting-move-quota: load=ok/op=none/next=0/applied=0/usage=3,7,1 run=ok/op=none/next=1/applied=1/usage=2,5,1 state={x"62":x"31323334"} cursor=1 usage=2,5,1
+OBS node-quota-rollback: load=ok/op=none/next=0/applied=0/usage=3,0,1 run=limit_exceeded/op=0/next=0/applied=0/usage=3,0,1 state=[i1,i2] cursor=0 usage=3,0,1
+OBS byte-quota-exact: load=ok/op=none/next=0/applied=0/usage=2,2,1 run=ok/op=none/next=1/applied=1/usage=2,5,1 state={x"6b":x"31323334"} cursor=1 usage=2,5,1
+OBS byte-quota-excess: load=ok/op=none/next=0/applied=0/usage=2,2,1 run=limit_exceeded/op=0/next=0/applied=0/usage=2,2,1 state={x"6b":x"78"} cursor=0 usage=2,2,1
+OBS key-quota-excess: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=limit_exceeded/op=0/next=0/applied=0/usage=1,0,0 state={} cursor=0 usage=1,0,0
+OBS depth-quota-exact: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=ok/op=none/next=1/applied=1/usage=2,1,1 state={x"61":[]} cursor=1 usage=2,1,1
+OBS depth-quota-excess: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=limit_exceeded/op=0/next=0/applied=0/usage=1,0,0 state={} cursor=0 usage=1,0,0
+OBS zero-byte-scalar: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=ok/op=none/next=1/applied=1/usage=1,0,0 state=x"" cursor=1 usage=1,0,0
+OBS zero-depth-container: load=ok/op=none/next=0/applied=0/usage=1,0,0 run=limit_exceeded/op=0/next=0/applied=0/usage=1,0,0 state=null cursor=0 usage=1,0,0
+OBS quota-release-resume: ok/op=none/next=0/applied=0/usage=3,4,1 remove=ok/op=none/next=1/applied=1/usage=2,1,1 add=ok/op=none/next=2/applied=1/usage=3,4,1 excess=limit_exceeded/op=2/next=2/applied=0/usage=3,4,1 retry=limit_exceeded/op=2/next=2/applied=0/usage=3,4,1 state={x"62":null,x"63":x"7979"} cursor=2 usage=3,4,1
+OBS load-limits-precedence: invalid_limits/op=none/next=1/applied=0/usage=1,0,0 state=i2 cursor=1 usage=1,0,0 continue=ok/op=none/next=2/applied=1/usage=1,0,0 state=i2 cursor=1 usage=1,0,0
+OBS load-document-precedence: invalid_document/op=none/next=1/applied=0/usage=1,0,0 state=i2 cursor=1 usage=1,0,0 continue=ok/op=none/next=2/applied=1/usage=1,0,0 state=i2 cursor=1 usage=1,0,0
+OBS load-patch-before-quota: invalid_patch/op=none/next=1/applied=0/usage=1,0,0 state=i2 cursor=1 usage=1,0,0 continue=ok/op=none/next=2/applied=1/usage=1,0,0 state=i2 cursor=1 usage=1,0,0
+OBS load-zero-nodes: limit_exceeded/op=none/next=1/applied=0/usage=1,0,0 state=i2 cursor=1 usage=1,0,0 continue=ok/op=none/next=2/applied=1/usage=1,0,0 state=i2 cursor=1 usage=1,0,0
+OBS load-late-nonfinite: invalid_patch/op=none/next=1/applied=0/usage=1,0,0 state=i2 cursor=1 usage=1,0,0 continue=ok/op=none/next=2/applied=1/usage=1,0,0 state=i2 cursor=1 usage=1,0,0
+OBS load-nan-document: invalid_document/op=none/next=1/applied=0/usage=1,0,0 state=i2 cursor=1 usage=1,0,0 continue=ok/op=none/next=2/applied=1/usage=1,0,0 state=i2 cursor=1 usage=1,0,0
+OBS load-negative-infinity: invalid_document/op=none/next=1/applied=0/usage=1,0,0 state=i2 cursor=1 usage=1,0,0 continue=ok/op=none/next=2/applied=1/usage=1,0,0 state=i2 cursor=1 usage=1,0,0
+OBS load-document-hard-depth: invalid_document/op=none/next=1/applied=0/usage=1,0,0 state=i2 cursor=1 usage=1,0,0 continue=ok/op=none/next=2/applied=1/usage=1,0,0 state=i2 cursor=1 usage=1,0,0
+OBS load-patch-hard-depth: invalid_patch/op=none/next=1/applied=0/usage=1,0,0 state=i2 cursor=1 usage=1,0,0 continue=ok/op=none/next=2/applied=1/usage=1,0,0 state=i2 cursor=1 usage=1,0,0
+OBS hard-depth-boundary: load=ok/op=none/next=0/applied=0/usage=257,0,256 run=ok/op=none/next=1/applied=1/usage=257,0,256
+OBS patch-not-live-usage: ok/op=none/next=0/applied=0/usage=1,0,0 zero=ok/op=none/next=0/applied=0/usage=1,0,0 run=limit_exceeded/op=0/next=0/applied=0/usage=1,0,0 state=null cursor=0 usage=1,0,0
+OBS sparse-and-metadata: ok/op=none/next=0/applied=0/usage=4,4,1 test=ok/op=none/next=1/applied=1/usage=4,4,1 iterated=3 snapshot-metadata=0 checkpoint-metadata=0 state=[null,null,x"7461696c"] cursor=1 usage=4,4,1
+OBS static-storage-ownership: ok/op=none/next=0/applied=0/usage=2,6,1 before={x"6b6579":x"6f6c64"} run=ok/op=none/next=1/applied=1/usage=2,6,1 state={x"6b6579":x"6e6577"} cursor=1 usage=2,6,1
+OBS checkpoint-dependent-order: run=ok/op=none/next=2/applied=2/usage=3,6,2 parsed=1 restore=ok/op=none/next=2/applied=0/usage=3,6,2 state={x"6974656d73":[x"43"]} cursor=2 usage=3,6,2 end=ok/op=none/next=2/applied=0/usage=3,6,2
+OBS checkpoint-lossless-values: parsed=1 restore=invalid_checkpoint/op=none/next=0/applied=0/usage=0,0,0 state=null cursor=0 usage=0,0,0 continue=ok/op=none/next=0/applied=0/usage=0,0,0 state=null cursor=0 usage=0,0,0
+OBS checkpoint-frozen-and-deferred: restore=ok/op=none/next=1/applied=0/usage=3,0,1 state=[i1,i3] cursor=1 usage=3,0,1 restore-events=0 resume=ok/op=none/next=2/applied=1/usage=2,0,1 state=[i1,i3] cursor=1 usage=3,0,1 malformed=invalid_patch/op=2/next=2/applied=0/usage=2,0,1 state=[i3] cursor=2 usage=2,0,1 events=1
+OBS checkpoint-restored-quotas: restore=ok/op=none/next=1/applied=0/usage=2,0,1 resume=limit_exceeded/op=1/next=1/applied=0/usage=2,0,1 state=[i2] cursor=1 usage=2,0,1
+OBS checkpoint-reject-format: invalid_checkpoint/op=none/next=1/applied=0/usage=1,0,0 state=i5 cursor=1 usage=1,0,0 resume=ok/op=none/next=2/applied=1/usage=1,0,0 state=i5 cursor=1 usage=1,0,0
+OBS checkpoint-reject-limits: invalid_checkpoint/op=none/next=1/applied=0/usage=1,0,0 state=i5 cursor=1 usage=1,0,0 resume=ok/op=none/next=2/applied=1/usage=1,0,0 state=i5 cursor=1 usage=1,0,0
+OBS checkpoint-reject-cursor: invalid_checkpoint/op=none/next=1/applied=0/usage=1,0,0 state=i5 cursor=1 usage=1,0,0 resume=ok/op=none/next=2/applied=1/usage=1,0,0 state=i5 cursor=1 usage=1,0,0
+OBS checkpoint-reject-state: invalid_checkpoint/op=none/next=1/applied=0/usage=1,0,0 state=i5 cursor=1 usage=1,0,0 resume=ok/op=none/next=2/applied=1/usage=1,0,0 state=i5 cursor=1 usage=1,0,0
+OBS checkpoint-reject-usage: invalid_checkpoint/op=none/next=1/applied=0/usage=1,0,0 state=i5 cursor=1 usage=1,0,0 resume=ok/op=none/next=2/applied=1/usage=1,0,0 state=i5 cursor=1 usage=1,0,0
+OBS checkpoint-reject-document: invalid_checkpoint/op=none/next=1/applied=0/usage=1,0,0 state=i5 cursor=1 usage=1,0,0 resume=ok/op=none/next=2/applied=1/usage=1,0,0 state=i5 cursor=1 usage=1,0,0
+OBS checkpoint-reject-operations: invalid_checkpoint/op=none/next=1/applied=0/usage=1,0,0 state=i5 cursor=1 usage=1,0,0 resume=ok/op=none/next=2/applied=1/usage=1,0,0 state=i5 cursor=1 usage=1,0,0
+OBS checkpoint-nonobject: invalid_checkpoint/op=none/next=0/applied=0/usage=1,4,0 state=x"6b656570" cursor=0 usage=1,4,0
+OBS checkpoint-fresh-roundtrip: parsed=1 error=ok next=0 state=null
+OBS observer-isolation-and-busy: ids=1,2 load=ok/op=none/next=0/applied=0/usage=2,1,1 run=ok/op=none/next=1/applied=1/usage=2,1,1 run=ok/op=none/next=2/applied=1/usage=2,1,1 run=ok/op=none/next=3/applied=1/usage=2,1,1 run=test_failed/op=3/next=3/applied=0/usage=2,1,1 first=0/1/{x"61":i2}/busy=busy/op=none/next=1/applied=0/usage=2,1,1,busy/op=none/next=1/applied=0/usage=2,1,1,busy/op=none/next=1/applied=0/usage=2,1,1 second=0/x"7265706c616365"/x""/before={x"61":i1}/after={x"61":i2}/usage=2,1,1/metadata=0 first=1/2/{x"61":i2}/busy=busy/op=none/next=2/applied=0/usage=2,1,1,busy/op=none/next=2/applied=0/usage=2,1,1,busy/op=none/next=2/applied=0/usage=2,1,1 second=1/x"74657374"/x""/before={x"61":i2}/after={x"61":i2}/usage=2,1,1/metadata=0 first=2/3/{x"61":i2}/busy=busy/op=none/next=3/applied=0/usage=2,1,1,busy/op=none/next=3/applied=0/usage=2,1,1,busy/op=none/next=3/applied=0/usage=2,1,1 second=2/x"6d6f7665"/x""/before={x"61":i2}/after={x"61":i2}/usage=2,1,1/metadata=0 events=6 state={x"61":i2} cursor=3 usage=2,1,1 saved=ok/op=none/next=3/applied=0/usage=2,1,1 state={x"61":i2} cursor=3 usage=2,1,1
+OBS observer-roster-and-tokens: ok/op=none/next=1/applied=1/usage=1,0,0 next=ok/op=none/next=2/applied=1/usage=1,0,0 last=ok/op=none/next=3/applied=1/usage=1,0,0 A0 removed=1 B0 A1 C1/1 A2 C2/2 ids=1,2,3,4 removed=1,0,0 state=i3 cursor=3 usage=1,0,0
+OBS observer-noop-and-reload: ok/op=none/next=1/applied=1/usage=2,1,1 test=ok/op=none/next=2/applied=1/usage=2,1,1 unequal=test_failed/op=2/next=2/applied=0/usage=2,1,1 restore=ok/op=none/next=2/applied=0/usage=2,1,1 reload=ok/op=none/next=0/applied=0/usage=1,0,0 remove=ok/op=none/next=1/applied=1/usage=1,0,0 calls=3 paths=x"2f61"/x"6d6f7665";x"2f61"/x"74657374";x""/x"72656d6f7665"; state=null cursor=1 usage=1,0,0
+exit: 0

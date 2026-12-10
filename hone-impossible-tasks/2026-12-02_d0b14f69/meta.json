@@ -1,0 +1,80 @@
+{
+ "archive_version": 1,
+ "archived_at": 1796212628,
+ "challenge_id": "d0b14f699f46428bbdae37df135251c3",
+ "expires_at": 1796213469,
+ "hotkeys": [
+  {
+   "candidate_seq": 1000,
+   "hotkey": "5CUPrcNh9D1HPv5QwrAZECQmV7NXoFnGccSzWFXVjX1BqPHA",
+   "note": "verified: ",
+   "submission_bytes": 42439,
+   "submission_file": "submission.patch",
+   "submission_max_bytes": 1048576,
+   "submission_sha256": "d444f8eb5051650e8e0d8040b736ee4e31e05fb3a7c08cfba13a505651c316ea",
+   "submission_upload_id": "6kGDugP2FElkfjU0c7YzbZyE8wClvSNt",
+   "trajectory_bytes": 1705820,
+   "trajectory_file": "trajectory.json",
+   "trajectory_max_bytes": 134217728,
+   "trajectory_sha256": "ac644de11387fead20b28379907e651880dab2673d9351a77586cec9ee5ebc23",
+   "trajectory_upload_id": "EcP60JYzWEeXfsjlStnWGiXz8jtKfy8T",
+   "uid": 79,
+   "uploaded": true
+  }
+ ],
+ "identity": {
+  "authoring_version": "bulk-author-v2",
+  "execution_profile_id": "repo-polyglot-v1",
+  "instruction": "Add a new feature to this repository: Resumable routed stemming streams.\n\nAdd configurable stemming routes, a bounded idempotency ledger, and checkpointable UTF-8 JSON Lines processing. The subsystem uses existing NLTK stemming implementations while preserving routing decisions, record identity, byte offsets, and replay behavior across restarts.\n\nPublic interface: New module APIs: nltk.stem.routing.StemError and StemRouter; nltk.stem.ledger.StemLedger; nltk.stem.stream.StemStream. StemRouter implements the existing StemmerI interface. Users configure named language routes, submit records directly or feed UTF-8 JSON Lines bytes, and round-trip detached JSON-compatible checkpoints. The complete normative documentation is docs/stem_stream.md.\n\nThe design and exact behavior are documented in docs/stem_stream.md (already in the repository). Implement the feature so that it follows this description, the documentation and the public interface exactly; tests will exercise the public interface described there. Keep the rest of the project's behavior unchanged. Python 3.12 (image interpreter), offline. Run project code with PYTHONPATH=/work:/work/src; no packages can be installed.",
+  "patch_format": "unified_diff_v1",
+  "primary_language": "python",
+  "schema_version": 1,
+  "task_kind": "feature",
+  "task_type": "repository_patch_v1",
+  "verifier_policy": "command-gold-digest-v1",
+  "verifier_sha256": "5e06cfa7c1a7ea88e4123266df2b6c766c8b22b3d164e1e772d81308a65a14e5",
+  "working_directory": ".",
+  "workspace_sha256": "ba0dc9fc4221d68535617e24a32b5fdf5ebdd81a1982be94b2886ee8a600e88a"
+ },
+ "pool": [
+  {
+   "bytes": 42439,
+   "note": "verified: ",
+   "rank": 3,
+   "seq": 1000,
+   "sha256": "d444f8eb5051650e8e0d8040b736ee4e31e05fb3a7c08cfba13a505651c316ea",
+   "status": "verified"
+  }
+ ],
+ "solve": {
+  "cost_usd": 4.51196,
+  "errors": [],
+  "model_calls": 13,
+  "model_name": "claude-opus-5-5",
+  "model_provider": "claude-cli",
+  "pristine": {
+   "runs": 1,
+   "seconds": 0.5027820491231978,
+   "skipped": 0,
+   "weak": 0
+  },
+  "round_error": "",
+  "seconds": 352.1,
+  "stopped_because": "verified",
+  "timings": {
+   "baseline_s": 0.19,
+   "extraction_s": 0.41,
+   "verify_queue_wait_s": 0.0
+  },
+  "tool_calls": 18
+ },
+ "task_id": "2ade9a07257e1e9bf85f4628ee41ea34fdabf087f7c1fb05143ea940ebb2fb01",
+ "task_type": "repository_patch_v1",
+ "workspace": {
+  "compressed_size_bytes": 2659321,
+  "expanded_size_bytes": 9738240,
+  "file": "workspace.tar.zst",
+  "note": "archived",
+  "sha256": "ba0dc9fc4221d68535617e24a32b5fdf5ebdd81a1982be94b2886ee8a600e88a"
+ }
+}
